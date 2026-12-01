@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>FUEL RUSH: EXTREME ROUTES — ARVIND ORIGINALS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700;800;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet" />
+</head>
+<body>
+  <div id="app">
+    <!-- ==================== LOADING SCREEN ==================== -->
+    <section id="screen-loading" class="screen active">
+      <div class="loading-inner">
+        <div class="brand-kicker">ARVIND ORIGINALS PRESENTS</div>
+        <h1 class="hero-title">FUEL RUSH<span>EXTREME ROUTES</span></h1>
+        <p class="hero-tagline">NO FUEL. NO LIMITS. ONLY SPEED.</p>
+
+        <div class="silhouette-wrap">
+          <svg class="car-silhouette" viewBox="0 0 360 110" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M22 76 L38 56 L108 48 L156 26 L236 26 L292 44 L334 52 L344 74 L314 78 C310 62 284 62 280 78 L118 78 C114 62 88 62 84 78 Z" fill="url(#silGrad)" stroke="#00f0ff" stroke-width="2.2"/>
+            <circle cx="101" cy="78" r="18" fill="#090d16" stroke="#e11d48" stroke-width="3"/>
+            <circle cx="297" cy="78" r="18" fill="#090d16" stroke="#e11d48" stroke-width="3"/>
+            <path d="M135 46 L164 31 L226 31 L258 46 Z" fill="#0f172a" stroke="#38bdf8" stroke-width="1.2"/>
+            <defs>
+              <linearGradient id="silGrad" x1="22" y1="26" x2="344" y2="78" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#1e293b"/>
+                <stop offset="0.5" stop-color="#0f172a"/>
+                <stop offset="1" stop-color="#31102f"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+
+        <div class="progress-track">
+          <div id="loading-bar" class="progress-fill"></div>
+        </div>
+        <div class="loading-meta">
+          <span id="loading-status">Initializing WebGL Engine...</span>
+          <span id="loading-pct">0%</span>
+        </div>
+        <p id="loading-tip" class="loading-tip">TIP: Risky side routes carry massive fuel drums and full-tank stations!</p>
+      </div>
+    </section>
+
+    <!-- ==================== CINEMATIC INTRO ==================== -->
+    <section id="screen-intro" class="screen">
+      <canvas id="intro-canvas" class="full-canvas"></canvas>
+      <div class="intro-overlay">
+        <div class="intro-flash" data-intro-flash></div>
+        <div class="intro-title-block" data-intro-title>
+          <div class="intro-kicker">NO FUEL. NO LIMITS. ONLY SPEED.</div>
+          <h1 class="intro-main-title">FUEL RUSH</h1>
+          <div class="intro-sub-title">EXTREME ROUTES</div>
+        </div>
+        <div class="intro-prod-block" data-intro-prod>
+          <div class="prod-small">CREATED BY</div>
+          <div class="prod-logo">ARVIND ORIGINALS</div>
+        </div>
+        <div class="intro-actions">
+          <button id="btn-intro-audio" class="pill-btn">TAP FOR ENGINE AUDIO</button>
+          <button id="btn-skip-intro" class="pill-btn accent">SKIP INTRO &rarr;</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== MAIN MENU ==================== -->
+    <section id="screen-menu" class="screen">
+      <div class="menu-bg-grid"></div>
+      <div class="menu-shell">
+        <header class="top-bar">
+          <div class="brand-badge">
+            <span class="badge-dot"></span>
+            <span>ARVIND ORIGINALS</span>
+          </div>
+          <div class="top-stats">
+            <div class="stat-pill">
+              <span class="label">CREDITS</span>
+              <span id="menu-credits" class="val">500 CR</span>
+            </div>
+            <div class="stat-pill">
+              <span class="label">LEVEL</span>
+              <span id="menu-level" class="val">1 / 15</span>
+            </div>
+            <div class="stat-pill">
+              <span class="label">GARAGE</span>
+              <span id="menu-cars" class="val">1 / 12</span>
+            </div>
+          </div>
+        </header>
+
+        <div class="menu-hero">
+          <div class="menu-hero-left">
+            <div class="hero-chip">ARCADE SUPERCAR FUEL ROUTING</div>
+            <h1 class="menu-title">FUEL RUSH<span>EXTREME ROUTES</span></h1>
+            <p class="menu-desc">
+              Blaze through 15 high-stakes levels across neon cities, desert storms &amp; mountain switchbacks.
+              Ditch the safe highway—dive into dangerous side routes to refuel at 350+ km/h!
+            </p>
+            <div class="selected-car-banner">
+              <div>
+                <div class="banner-sub">ACTIVE SUPERCAR</div>
+                <div id="menu-active-car" class="banner-car">Arvind Spectre V8</div>
+              </div>
+              <button id="btn-quick-race" class="btn-primary big">RACE NOW</button>
+            </div>
+          </div>
+
+          <div class="menu-nav-grid">
+            <button id="btn-open-levels" class="nav-card primary">
+              <div class="nav-title">CAREER &amp; 15 LEVELS</div>
+              <div class="nav-sub">3 Zones &bull; City Rush, Desert Storm, Extreme Velocity</div>
+            </button>
+            <button id="btn-open-garage" class="nav-card">
+              <div class="nav-title">3D SUPERCAR GARAGE</div>
+              <div class="nav-sub">12 Original Supercars &bull; Paint &amp; Nitro Customization</div>
+            </button>
+            <button id="btn-open-achievements" class="nav-card">
+              <div class="nav-title">ACHIEVEMENTS &amp; STATS</div>
+              <div class="nav-sub">Career Records, Fuel Metrics &amp; Bonus Rewards</div>
+            </button>
+            <button id="btn-open-settings" class="nav-card">
+              <div class="nav-title">AUDIO &amp; GRAPHICS</div>
+              <div class="nav-sub">Adaptive Performance, Volume Mix &amp; Controls Guide</div>
+            </button>
+            <button id="btn-replay-intro" class="nav-card subtle">
+              <div class="nav-title">REPLAY OPENING CINEMATIC</div>
+              <div class="nav-sub">Watch the Arvind Originals Hypercar Reveal</div>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== LEVEL SELECT ==================== -->
+    <section id="screen-levels" class="screen">
+      <div class="panel-shell">
+        <header class="panel-header">
+          <button id="btn-levels-back" class="btn-ghost">&larr; MENU</button>
+          <h2>CAREER CAMPAIGN &mdash; 15 LEVELS</h2>
+          <div class="stat-pill"><span class="label">CREDITS</span><span id="levels-credits" class="val">500 CR</span></div>
+        </header>
+        <div id="zone-tabs" class="zone-tabs"></div>
+        <div id="levels-grid" class="levels-grid"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 3D GARAGE ==================== -->
+    <section id="screen-garage" class="screen">
+      <canvas id="garage-canvas" class="full-canvas"></canvas>
+      <div class="garage-ui">
+        <header class="panel-header transparent">
+          <button id="btn-garage-back" class="btn-ghost">&larr; MENU</button>
+          <h2>3D SUPERCAR SHOWROOM <small>(Drag to Orbit &bull; Scroll/Pinch to Zoom)</small></h2>
+          <div class="stat-pill"><span class="label">CREDITS</span><span id="garage-credits" class="val">500 CR</span></div>
+        </header>
+
+        <div class="garage-body">
+          <aside class="garage-left">
+            <div id="garage-categories" class="cat-pills"></div>
+            <div id="garage-car-list" class="car-list"></div>
+          </aside>
+
+          <aside class="garage-right">
+            <div class="garage-card">
+              <div class="car-cat-tag" id="g-car-cat">SUPERCAR</div>
+              <h3 id="g-car-name">Arvind Spectre V8</h3>
+              <p id="g-car-tag" class="g-tagline"></p>
+
+              <div id="g-stats" class="stat-bars"></div>
+
+              <div class="custom-section">
+                <div class="custom-label">METALLIC PAINT</div>
+                <div id="g-paint-swatches" class="swatch-row"></div>
+              </div>
+
+              <div class="custom-section">
+                <div class="custom-label">NITRO FLAME COLOR</div>
+                <div id="g-nitro-swatches" class="swatch-row"></div>
+              </div>
+
+              <div id="g-action-area" class="garage-actions"></div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== RACING SCREEN ==================== -->
+    <section id="screen-race" class="screen">
+      <canvas id="race-canvas" class="full-canvas"></canvas>
+      <div id="speed-blur-overlay" class="speed-blur-overlay"></div>
+
+      <!-- HUD -->
+      <div id="race-hud" class="race-hud">
+        <div class="hud-top">
+          <div class="hud-block left">
+            <div class="hud-level" id="hud-level">LVL 01 &bull; FIRST DRIVE</div>
+            <div class="hud-objective" id="hud-objective">Reach the finish line!</div>
+          </div>
+
+          <div class="hud-block center">
+            <div class="hud-timer" id="hud-timer">00:00.0</div>
+            <div class="hud-dist-bar">
+              <div id="hud-dist-fill" class="hud-dist-fill"></div>
+            </div>
+            <div class="hud-dist-text" id="hud-dist-text">0 / 2200 m</div>
+          </div>
+
+          <div class="hud-block right">
+            <div class="hud-score-wrap">
+              <span class="hud-lbl">SCORE</span>
+              <span id="hud-score" class="hud-val">0</span>
+            </div>
+            <div class="hud-score-wrap">
+              <span class="hud-lbl">FUEL PICKUPS</span>
+              <span id="hud-fuel-count" class="hud-val">0</span>
+            </div>
+            <button id="btn-pause" class="btn-pause" aria-label="Pause">&#10074;&#10074;</button>
+          </div>
+        </div>
+
+        <!-- Alerts & Toast Banners -->
+        <div id="hud-route-alert" class="hud-route-alert hidden"></div>
+        <div id="hud-side-badge" class="hud-side-badge hidden">RISKY FUEL ROUTE ACTIVE</div>
+        <div id="hud-drift-badge" class="hud-drift-badge hidden">DRIFT +0 &times;1.0</div>
+        <div id="hud-toast" class="hud-toast hidden"></div>
+        <div id="hud-countdown" class="hud-countdown hidden">3</div>
+
+        <!-- Bottom Gauges -->
+        <div class="hud-bottom">
+          <div class="gauge-panel fuel-panel" id="fuel-panel">
+            <div class="gauge-header">
+              <span>FUEL RESERVE</span>
+              <span id="hud-fuel-pct">100%</span>
+            </div>
+            <div class="meter-bar">
+              <div id="hud-fuel-bar" class="meter-fill fuel"></div>
+            </div>
+            <div class="gauge-header" style="margin-top:8px;">
+              <span>NITRO BOOST</span>
+              <span id="hud-nitro-pct">75%</span>
+            </div>
+            <div class="meter-bar">
+              <div id="hud-nitro-bar" class="meter-fill nitro"></div>
+            </div>
+          </div>
+
+          <div class="gauge-panel speed-panel">
+            <div class="speed-readout">
+              <span id="hud-speed">0</span>
+              <small>KM/H</small>
+            </div>
+            <div class="gear-box">
+              <span class="gear-lbl">GEAR</span>
+              <span id="hud-gear" class="gear-num">1</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mobile Multi-Touch Controls -->
+      <div id="touch-controls" class="touch-controls">
+        <div class="touch-left">
+          <button class="t-btn steer" data-input="left">&#9664;</button>
+          <button class="t-btn steer" data-input="right">&#9654;</button>
+        </div>
+        <div class="touch-right">
+          <div class="touch-row">
+            <button class="t-btn action drift" data-input="drift">DRIFT</button>
+            <button class="t-btn action nitro" data-input="nitro">NITRO</button>
+          </div>
+          <div class="touch-row">
+            <button class="t-btn pedal brake" data-input="brake">BRAKE</button>
+            <button class="t-btn pedal gas" data-input="accel">GAS</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="portrait-hint" class="portrait-hint">
+        Rotate device to Landscape for the best Asphalt-style racing view!
+      </div>
+    </section>
+
+    <!-- ==================== OVERLAY MODALS ==================== -->
+    <div id="modal-pause" class="modal hidden">
+      <div class="modal-card">
+        <h2>RACE PAUSED</h2>
+        <div class="modal-actions">
+          <button id="btn-resume" class="btn-primary">RESUME RACE</button>
+          <button id="btn-restart" class="btn-ghost">RESTART LEVEL</button>
+          <button id="btn-pause-settings" class="btn-ghost">AUDIO &amp; GRAPHICS</button>
+          <button id="btn-pause-menu" class="btn-danger">MAIN MENU</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modal-win" class="modal hidden">
+      <div class="modal-card wide">
+        <div class="result-kicker win">ARVIND ORIGINALS RACE REPORT</div>
+        <h2>RACE COMPLETED</h2>
+        <div id="win-stars" class="stars-row"></div>
+        <div id="win-stats" class="result-grid"></div>
+        <div id="win-achievements" class="ach-unlocks"></div>
+        <div class="modal-actions row">
+          <button id="btn-win-next" class="btn-primary">NEXT LEVEL &rarr;</button>
+          <button id="btn-win-replay" class="btn-ghost">REPLAY</button>
+          <button id="btn-win-menu" class="btn-ghost">MAIN MENU</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modal-lose" class="modal hidden">
+      <div class="modal-card wide">
+        <div class="result-kicker lose">TELEMETRY FAILURE</div>
+        <h2>RACE FAILED</h2>
+        <p id="lose-reason" class="lose-reason">Fuel Tank Exhausted!</p>
+        <div id="lose-stats" class="result-grid"></div>
+        <div class="modal-actions row">
+          <button id="btn-lose-retry" class="btn-primary">RETRY LEVEL</button>
+          <button id="btn-lose-garage" class="btn-ghost">GARAGE</button>
+          <button id="btn-lose-menu" class="btn-ghost">MAIN MENU</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modal-settings" class="modal hidden">
+      <div class="modal-card wide">
+        <h2>AUDIO, GRAPHICS &amp; CONTROLS</h2>
+        <div class="settings-grid">
+          <label>Master Volume <input id="set-master" type="range" min="0" max="1" step="0.05" /></label>
+          <label>Music Volume <input id="set-music" type="range" min="0" max="1" step="0.05" /></label>
+          <label>Engine Volume <input id="set-engine" type="range" min="0" max="1" step="0.05" /></label>
+          <label>SFX Volume <input id="set-sfx" type="range" min="0" max="1" step="0.05" /></label>
+          <label class="inline-check">
+            <span>Mute All Audio</span>
+            <input id="set-muted" type="checkbox" />
+          </label>
+          <label>
+            Graphics Quality
+            <select id="set-quality">
+              <option value="auto">Auto (Device Adaptive)</option>
+              <option value="high">High (Desktop GPU)</option>
+              <option value="medium">Medium (Laptop / Flagship Mobile)</option>
+              <option value="low">Low (Battery / Budget Mobile)</option>
+            </select>
+          </label>
+        </div>
+        <div class="controls-legend">
+          <strong>DESKTOP CONTROLS:</strong> W/Up = Gas &bull; S/Down = Brake &bull; A/D or Left/Right = Steer &bull; SPACE = Nitro &bull; SHIFT = Drift &bull; ESC = Pause
+        </div>
+        <div class="modal-actions row">
+          <button id="btn-reset-save" class="btn-danger">RESET CAREER SAVE</button>
+          <button id="btn-close-settings" class="btn-primary">DONE</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modal-achievements" class="modal hidden">
+      <div class="modal-card wide">
+        <h2>ACHIEVEMENTS &amp; CAREER STATS</h2>
+        <div id="career-stats-box" class="result-grid"></div>
+        <div id="achievements-list" class="ach-list"></div>
+        <div class="modal-actions">
+          <button id="btn-close-ach" class="btn-primary">CLOSE</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
+
