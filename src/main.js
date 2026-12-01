@@ -1,11 +1,10 @@
 import './styles/main.css';
-import * as THREE from 'three';
 import { CARS, CAR_CATEGORIES, PAINT_PRESETS, NITRO_PRESETS } from './config/cars.js';
 import { ZONES, LEVELS } from './config/levels.js';
 import { storage, ACHIEVEMENTS } from './engine/StorageManager.js';
 import { qualityManager } from './engine/QualityManager.js';
 import { audioEngine } from './engine/AudioEngine.js';
-import { CarFactory } from './engine/CarFactory.js';
+import { assetManager } from './engine/AssetManager.js';
 import { IntroCinematic } from './engine/IntroCinematic.js';
 import { GarageScene } from './engine/GarageScene.js';
 import { RaceController } from './engine/RaceController.js';
@@ -69,17 +68,18 @@ class GameApp {
   }
 
   /**
-   * Real asset-pipeline loading sequence:
-   * 1. Pre-warm Three.js WebGL context & shader compilation
-   * 2. Pre-build & validate all 12 supercar geometry prototypes
-   * 3. Pre-generate procedural audio noise buffers
-   * 4. Verify save state & environment presets
+   * Real GLB Asset Loading Pipeline:
+   * Loads actual .glb supercar & traffic models with real progress and recoverable retry on failure.
    */
   async runRealLoadingSequence() {
     const bar = document.getElementById('loading-bar');
     const pctEl = document.getElementById('loading-pct');
     const statusEl = document.getElementById('loading-status');
     const tipEl = document.getElementById('loading-tip');
+    const errBox = document.getElementById('loading-error');
+    const errMsg = document.getElementById('loading-error-msg');
+
+    errBox.classList.add('hidden');
 
     const tips = [
       'TIP: Risky side routes contain high-value fuel drums & full-tank stations!',
@@ -94,45 +94,33 @@ class GameApp {
       statusEl.textContent = msg;
     };
 
-    const nextFrame = () => new Promise(r => setTimeout(r, 16));
+    try {
+      setProgress(5, 'Verifying WebGL pipeline...');
+      if (!window.WebGLRenderingContext) {
+        throw new Error('WebGL is not supported by this browser.');
+      }
 
-    setProgress(12, 'Detecting device GPU & adaptive quality...');
-    await nextFrame();
-    const q = qualityManager.getProfile();
+      setProgress(12, 'Initializing multi-layer Engine & Exhaust Audio...');
+      audioEngine.ensureContext();
 
-    setProgress(28, `Verifying WebGL pipeline (${q.tier.toUpperCase()} profile)...`);
-    await nextFrame();
-    if (!window.WebGLRenderingContext) {
-      statusEl.textContent = 'WebGL is required to run this 3D game.';
-      return;
-    }
-
-    setProgress(48, 'Synthesizing Web Audio engine profiles...');
-    await nextFrame();
-    audioEngine.ensureContext();
-
-    // Build and verify car prototypes incrementally so loading bar reflects real work
-    for (let i = 0; i < CARS.length; i++) {
-      const pct = 50 + ((i + 1) / CARS.length) * 42;
-      setProgress(pct, `Assembling 3D Chassis: ${CARS[i].name}...`);
-      const tempCar = CarFactory.createCar(CARS[i], { includeLightCones: false });
-      tempCar.root.traverse(obj => {
-        if (obj.geometry) obj.geometry.dispose();
-        if (obj.material) {
-          if (Array.isArray(obj.material)) obj.material.forEach(m => m.dispose());
-          else obj.material.dispose();
-        }
+      await assetManager.preloadEssential(storage.data.selectedCarId, ({ pct, currentLabel }) => {
+        const mappedPct = 15 + pct * 0.85;
+        setProgress(mappedPct, currentLabel);
       });
-      await nextFrame();
-    }
 
-    setProgress(100, 'Ready for Ignition!');
-    await new Promise(r => setTimeout(r, 260));
+      setProgress(100, 'All essential GLB assets ready!');
+      assetManager.preloadRemainingGarageCars();
 
-    if (!storage.hasSeenIntroThisSession()) {
-      this.startIntro();
-    } else {
-      this.enterMainMenu();
+      await new Promise(r => setTimeout(r, 220));
+      if (!storage.hasSeenIntroThisSession()) {
+        this.startIntro();
+      } else {
+        this.enterMainMenu();
+      }
+    } catch (err) {
+      statusEl.textContent = 'Asset Loading Failed';
+      errMsg.textContent = err?.message || 'Unable to load required 3D vehicle models.';
+      errBox.classList.remove('hidden');
     }
   }
 
@@ -313,15 +301,20 @@ class GameApp {
     });
   }
 
-  selectGaragePreview(carId) {
+  async selectGaragePreview(carId) {
     this.garagePreviewCarId = carId;
     const car = storage.getCarWithCustom(carId);
-    this.garageScene?.showCar(car);
     this.renderGarageList();
 
     document.getElementById('g-car-cat').textContent = car.category.toUpperCase();
     document.getElementById('g-car-name').textContent = car.name;
     document.getElementById('g-car-tag').textContent = car.tagline;
+
+    try {
+      await this.garageScene?.showCar(car);
+    } catch (err) {
+      document.getElementById('g-car-tag').textContent = `Model load error: ${err.message}`;
+    }
 
     const statsWrap = document.getElementById('g-stats');
     const rows = [
@@ -329,7 +322,7 @@ class GameApp {
       ['Accel', car.stats.acceleration, car.stats.acceleration],
       ['Handling', car.stats.handling, car.stats.handling],
       ['Braking', car.stats.braking, car.stats.braking],
-      ['Fuel Eco', car.stats.fuelEfficiency, car.stats.fuelEfficiency]
+      ['Nitro', car.stats.nitroPower, car.stats.nitroPower]
     ];
     statsWrap.innerHTML = rows.map(([label, pct, val]) => `
       <div class="s-row">
@@ -339,7 +332,6 @@ class GameApp {
       </div>
     `).join('');
 
-    // Paint swatches
     const paintWrap = document.getElementById('g-paint-swatches');
     paintWrap.innerHTML = '';
     PAINT_PRESETS.forEach(p => {
@@ -356,7 +348,6 @@ class GameApp {
       paintWrap.appendChild(sw);
     });
 
-    // Nitro swatches
     const nitroWrap = document.getElementById('g-nitro-swatches');
     nitroWrap.innerHTML = '';
     NITRO_PRESETS.forEach((n, idx) => {
@@ -373,7 +364,6 @@ class GameApp {
       nitroWrap.appendChild(sw);
     });
 
-    // Action buttons
     const act = document.getElementById('g-action-area');
     act.innerHTML = '';
     if (car.unlocked) {
@@ -421,12 +411,17 @@ class GameApp {
   }
 
   // ==================== RACING ====================
-  startRace(levelId) {
+  async startRace(levelId) {
     this.closeAllModals();
     this.cleanupRace();
     this.currentLevelId = levelId;
     const levelConfig = LEVELS.find(l => l.id === levelId) || LEVELS[0];
     const carConfig = storage.getSelectedCar();
+
+    // Ensure selected car GLB is cached before entering race
+    if (!assetManager.has(carConfig.modelUrl)) {
+      await assetManager.loadGLB(carConfig.modelUrl);
+    }
 
     this.showScreen('race');
     audioEngine.unlock();
@@ -493,7 +488,6 @@ class GameApp {
     document.getElementById('hud-nitro-pct').textContent = `${Math.round(nitroClamped)}%`;
     document.getElementById('hud-nitro-bar').style.width = `${nitroClamped}%`;
 
-    // Side route approach alert
     const alertEl = document.getElementById('hud-route-alert');
     if (t.routeAlert) {
       alertEl.textContent = `${t.routeAlert.side === 'LEFT' ? '◀' : ''} FUEL ROUTE ${t.routeAlert.dist}m ${t.routeAlert.hasStation ? '(STATION!)' : ''} ${t.routeAlert.side === 'RIGHT' ? '▶' : ''}`;
@@ -512,7 +506,6 @@ class GameApp {
       driftEl.classList.add('hidden');
     }
 
-    // Speed blur overlay
     const blurOpacity = t.nitroActive ? 0.85 : Math.max(0, (t.speedRatio - 0.65) * 1.4);
     document.getElementById('speed-blur-overlay').style.opacity = String(blurOpacity);
   }
@@ -567,6 +560,7 @@ class GameApp {
     document.getElementById('set-master').value = s.masterVolume;
     document.getElementById('set-music').value = s.musicVolume;
     document.getElementById('set-engine').value = s.engineVolume;
+    document.getElementById('set-exhaust').value = s.exhaustVolume ?? 0.9;
     document.getElementById('set-sfx').value = s.sfxVolume;
     document.getElementById('set-muted').checked = s.muted;
     document.getElementById('set-quality').value = s.quality;
@@ -603,6 +597,8 @@ class GameApp {
       audioEngine.playUiClick();
     };
 
+    document.getElementById('btn-retry-load').onclick = () => this.runRealLoadingSequence();
+
     document.getElementById('btn-intro-audio').onclick = async () => {
       await audioEngine.unlock();
       audioEngine.playIntroRev();
@@ -628,7 +624,11 @@ class GameApp {
     document.getElementById('btn-levels-back').onclick = () => { unlockClick(); this.enterMainMenu(); };
     document.getElementById('btn-garage-back').onclick = () => { unlockClick(); this.enterMainMenu(); };
 
-    // Pause / Win / Lose buttons
+    document.getElementById('btn-cam').onclick = () => {
+      unlockClick();
+      const mode = this.raceController?.cycleCameraView();
+      if (mode) this.showRaceToast(`CAMERA: ${mode.toUpperCase()}`);
+    };
     document.getElementById('btn-pause').onclick = () => { unlockClick(); this.togglePause(true); };
     document.getElementById('btn-resume').onclick = () => { unlockClick(); this.togglePause(false); };
     document.getElementById('btn-restart').onclick = () => { unlockClick(); this.startRace(this.currentLevelId); };
@@ -651,7 +651,6 @@ class GameApp {
     };
     document.getElementById('btn-lose-menu').onclick = () => { unlockClick(); this.enterMainMenu(); };
 
-    // Settings handlers
     const bindSlider = (id, key) => {
       document.getElementById(id).oninput = (e) => {
         storage.updateSettings({ [key]: parseFloat(e.target.value) });
@@ -661,6 +660,7 @@ class GameApp {
     bindSlider('set-master', 'masterVolume');
     bindSlider('set-music', 'musicVolume');
     bindSlider('set-engine', 'engineVolume');
+    bindSlider('set-exhaust', 'exhaustVolume');
     bindSlider('set-sfx', 'sfxVolume');
 
     document.getElementById('set-muted').onchange = (e) => {
@@ -685,7 +685,6 @@ class GameApp {
       this.modals.achievements.classList.add('hidden');
     };
 
-    // Mobile multi-touch controls via Pointer Events
     document.querySelectorAll('#touch-controls [data-input]').forEach(btn => {
       const key = btn.getAttribute('data-input');
       const setState = (down) => {
@@ -727,6 +726,11 @@ class GameApp {
         this.togglePause();
         return;
       }
+      if (e.code === 'KeyC' && this.screens.race.classList.contains('active') && this.raceController) {
+        const mode = this.raceController.cycleCameraView();
+        this.showRaceToast(`CAMERA: ${mode.toUpperCase()}`);
+        return;
+      }
       const mapped = mapKey(e.code);
       if (mapped && this.raceController) {
         e.preventDefault();
@@ -753,4 +757,3 @@ if (document.readyState === 'loading') {
 } else {
   boot();
 }
-

@@ -23,6 +23,7 @@ const DEFAULT_SAVE = {
     masterVolume: 0.85,
     musicVolume: 0.55,
     engineVolume: 0.85,
+    exhaustVolume: 0.9,
     sfxVolume: 0.9,
     muted: false,
     quality: 'auto' // 'auto' | 'high' | 'medium' | 'low'

@@ -37,8 +37,12 @@
           <div id="loading-bar" class="progress-fill"></div>
         </div>
         <div class="loading-meta">
-          <span id="loading-status">Initializing WebGL Engine...</span>
+          <span id="loading-status">Initializing Asset Manager...</span>
           <span id="loading-pct">0%</span>
+        </div>
+        <div id="loading-error" class="loading-error hidden">
+          <p id="loading-error-msg">Failed to load asset.</p>
+          <button id="btn-retry-load" class="btn-primary">RETRY LOADING</button>
         </div>
         <p id="loading-tip" class="loading-tip">TIP: Risky side routes carry massive fuel drums and full-tank stations!</p>
       </div>
@@ -217,6 +221,7 @@
               <span class="hud-lbl">FUEL PICKUPS</span>
               <span id="hud-fuel-count" class="hud-val">0</span>
             </div>
+            <button id="btn-cam" class="btn-pause" aria-label="Camera View" title="Switch Camera (C)">CAM</button>
             <button id="btn-pause" class="btn-pause" aria-label="Pause">&#10074;&#10074;</button>
           </div>
         </div>
@@ -332,7 +337,8 @@
           <label>Master Volume <input id="set-master" type="range" min="0" max="1" step="0.05" /></label>
           <label>Music Volume <input id="set-music" type="range" min="0" max="1" step="0.05" /></label>
           <label>Engine Volume <input id="set-engine" type="range" min="0" max="1" step="0.05" /></label>
-          <label>SFX Volume <input id="set-sfx" type="range" min="0" max="1" step="0.05" /></label>
+          <label>Exhaust Volume <input id="set-exhaust" type="range" min="0" max="1" step="0.05" /></label>
+          <label>Effects (SFX) Volume <input id="set-sfx" type="range" min="0" max="1" step="0.05" /></label>
           <label class="inline-check">
             <span>Mute All Audio</span>
             <input id="set-muted" type="checkbox" />
@@ -348,7 +354,7 @@
           </label>
         </div>
         <div class="controls-legend">
-          <strong>DESKTOP CONTROLS:</strong> W/Up = Gas &bull; S/Down = Brake &bull; A/D or Left/Right = Steer &bull; SPACE = Nitro &bull; SHIFT = Drift &bull; ESC = Pause
+          <strong>DESKTOP CONTROLS:</strong> W/Up = Gas &bull; S/Down = Brake &bull; A/D or Left/Right = Steer &bull; SPACE = Nitro &bull; SHIFT = Drift &bull; C = Camera &bull; ESC = Pause
         </div>
         <div class="modal-actions row">
           <button id="btn-reset-save" class="btn-danger">RESET CAREER SAVE</button>

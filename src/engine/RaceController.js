@@ -5,7 +5,10 @@ import { CarFactory } from './CarFactory.js';
 import { TrackBuilder } from './TrackBuilder.js';
 import { PhysicsEngine } from './PhysicsEngine.js';
 import { EffectsManager } from './EffectsManager.js';
+import { PostEffects } from './PostEffects.js';
 import { audioEngine } from './AudioEngine.js';
+
+export const CAMERA_VIEWS = ['chase', 'close', 'hood'];
 
 export class RaceController {
   constructor({ canvas, carConfig, levelConfig, qualityProfile, callbacks }) {
@@ -23,6 +26,7 @@ export class RaceController {
     this.elapsedRaceTime = 0;
     this.thunderTimer = 5 + Math.random() * 6;
     this.skidTimer = 0;
+    this.cameraViewIndex = 0;
 
     this.input = {
       accel: false,
@@ -46,7 +50,7 @@ export class RaceController {
     });
     this.renderer.setPixelRatio(this.quality.pixelRatio);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 1.15;
     this.renderer.shadowMap.enabled = this.quality.shadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   }
@@ -61,9 +65,9 @@ export class RaceController {
     this.scene.environment = this.envRT.texture;
     pmrem.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.2, this.quality.drawDistance + 120);
+    this.camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.2, this.quality.drawDistance + 240);
+    this.postFx = new PostEffects(this.renderer, this.scene, this.camera, this.quality, 0.52);
 
-    // Lighting
     this.hemiLight = new THREE.HemisphereLight(
       new THREE.Color(this.env.skyTop),
       new THREE.Color(this.env.groundColor),
@@ -87,30 +91,32 @@ export class RaceController {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Build Track
     this.track = new TrackBuilder(this.levelConfig, this.quality);
     this.scene.add(this.track.build());
 
-    // Build Player Supercar
-    this.playerCar = CarFactory.createCar(this.carConfig, {
+    // Build Player Supercar from cached GLB
+    this.playerCar = CarFactory.createFromGLB(this.carConfig, {
       paintHex: this.carConfig.paintHex,
       nitroPresetIndex: this.carConfig.nitroPresetIndex,
-      includeLightCones: true
+      includeLightCones: true,
+      enableHeadlightSpot: this.env.night || this.env.rain
     });
     this.playerCar.setHeadlights(this.env.night || this.env.rain);
     this.scene.add(this.playerCar.root);
 
-    // Physics & VFX
     this.physics = new PhysicsEngine(this.carConfig, this.levelConfig, this.track);
     this.effects = new EffectsManager(this.scene, this.quality, this.env.rain);
 
-    // Initial placement
     this.syncCarTransform(0);
-    this.camera.position.set(0, 3.6, 8.2);
+    this.camera.position.set(0, 2.7, 6.8);
     this.camera.lookAt(0, 1.0, -10);
 
-    // Start engine audio
     audioEngine.startEngine(this.carConfig.audioProfile);
+  }
+
+  cycleCameraView() {
+    this.cameraViewIndex = (this.cameraViewIndex + 1) % CAMERA_VIEWS.length;
+    return CAMERA_VIEWS[this.cameraViewIndex];
   }
 
   setInput(patch) {
@@ -120,7 +126,7 @@ export class RaceController {
   setPaused(paused) {
     this.paused = paused;
     if (paused) {
-      audioEngine.updateEngine({ rpm: 1000, speedRatio: 0, throttle: false, nitro: false, driftIntensity: 0 });
+      audioEngine.updateEngine({ rpm: 1050, speedRatio: 0, throttle: false, nitro: false, driftIntensity: 0 });
     }
   }
 
@@ -130,6 +136,7 @@ export class RaceController {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.postFx.setSize(w, h);
   }
 
   start() {
@@ -143,13 +150,14 @@ export class RaceController {
       if (!this.paused && !this.ended) {
         this.step(dt);
       }
-      this.renderer.render(this.scene, this.camera);
+      this.postFx.render();
     };
     this.rafId = requestAnimationFrame(loop);
   }
 
   step(dt) {
-    // 1. Pre-race Countdown
+    const tfInit = this.physics.getWorldTransform();
+
     if (this.countdownTimer > 0) {
       this.countdownTimer -= dt;
       const stepNum = Math.ceil(this.countdownTimer);
@@ -162,23 +170,21 @@ export class RaceController {
         audioEngine.playCountdown(true);
         this.callbacks.onCountdown?.('GO!');
       }
-      // Subtle rev idle during countdown
       audioEngine.updateEngine({
-        rpm: this.input.accel ? 5400 : 1400,
+        rpm: this.input.accel ? 5800 : 1250,
         speedRatio: 0,
         throttle: this.input.accel,
         nitro: false,
         driftIntensity: 0,
         raining: this.env.rain
       });
-      this.track.update(dt, 0);
+      this.track.update(dt, tfInit);
       this.syncCamera(dt);
       return;
     }
 
     this.elapsedRaceTime += dt;
 
-    // 2. Physics Step
     this.physics.update(dt, this.input, {
       onFuelPickup: (val) => {
         audioEngine.playFuelPickup();
@@ -193,21 +199,21 @@ export class RaceController {
         this.callbacks.onEventToast?.('NITRO BOOST PAD!', 'nitro');
       },
       onOilHit: () => {
-        audioEngine.playCollision(0.4);
+        audioEngine.playCollision(0.45);
         this.callbacks.onEventToast?.('OIL SLICK — GRIP LOST!', 'warn');
       },
       onEnterSideRoute: () => {
         this.callbacks.onEventToast?.('RISKY FUEL ROUTE +350', 'route');
       },
       onWallScrape: () => {
-        audioEngine.playCollision(0.35);
+        audioEngine.playCollision(0.38);
         const tf = this.physics.getWorldTransform();
-        this.effects.spawnSparks(tf.x, tf.y, tf.z, 5);
+        this.effects.spawnSparks(tf.x, tf.y, tf.z, 6);
       },
       onCollision: (intensity) => {
         audioEngine.playCollision(intensity);
         const tf = this.physics.getWorldTransform();
-        this.effects.spawnSparks(tf.x, tf.y, tf.z, 12);
+        this.effects.spawnSparks(tf.x, tf.y, tf.z, 14);
         this.callbacks.onEventToast?.('IMPACT!', 'danger');
       },
       onGearShift: () => {
@@ -215,29 +221,26 @@ export class RaceController {
       }
     });
 
-    // 3. Track & VFX Updates
-    this.track.update(dt, this.physics.s);
     const tf = this.syncCarTransform(dt);
+    this.track.update(dt, tf);
     this.effects.update(dt, tf);
 
-    // Drift smoke + skid marks
     if (this.physics.drifting && this.physics.speed > 20) {
       this.skidTimer += dt;
       if (this.skidTimer > 0.03) {
         this.skidTimer = 0;
         const cosY = Math.cos(tf.yaw);
         const sinY = Math.sin(tf.yaw);
-        const rearLocalZ = 1.25;
+        const rearLocalZ = 1.35;
         const rx = tf.x + sinY * rearLocalZ;
         const rz = tf.z + cosY * rearLocalZ;
-        this.effects.spawnSmoke(rx - cosY * 0.7, tf.y, rz + sinY * 0.7);
-        this.effects.spawnSmoke(rx + cosY * 0.7, tf.y, rz - sinY * 0.7);
-        this.effects.placeSkidMark(rx - cosY * 0.7, tf.y, rz + sinY * 0.7, tf.yaw);
-        this.effects.placeSkidMark(rx + cosY * 0.7, tf.y, rz - sinY * 0.7, tf.yaw);
+        this.effects.spawnSmoke(rx - cosY * 0.72, tf.y, rz + sinY * 0.72);
+        this.effects.spawnSmoke(rx + cosY * 0.72, tf.y, rz - sinY * 0.72);
+        this.effects.placeSkidMark(rx - cosY * 0.72, tf.y, rz + sinY * 0.72, tf.yaw);
+        this.effects.placeSkidMark(rx + cosY * 0.72, tf.y, rz - sinY * 0.72, tf.yaw);
       }
     }
 
-    // Rain storm lightning
     if (this.env.rain) {
       this.thunderTimer -= dt;
       if (this.thunderTimer <= 0) {
@@ -250,7 +253,6 @@ export class RaceController {
       }
     }
 
-    // 4. Audio Engine Sync
     const speedRatio = Math.max(0, this.physics.speed) / this.carConfig.physics.maxSpeed;
     audioEngine.updateEngine({
       rpm: this.physics.rpm,
@@ -261,14 +263,11 @@ export class RaceController {
       raining: this.env.rain
     });
 
-    // 5. Dynamic Chase Camera
     this.syncCamera(dt);
 
-    // 6. Move sun shadow frustum with car
     this.sunLight.position.set(tf.x + 24, tf.y + 45, tf.z + 20);
     this.sunLight.target.position.set(tf.x, tf.y, tf.z - 25);
 
-    // 7. Upcoming Fuel Route Alert
     let routeAlert = null;
     for (const r of this.levelConfig.sideRoutes) {
       const dist = r.startS - this.physics.s;
@@ -282,7 +281,6 @@ export class RaceController {
       }
     }
 
-    // 8. Push HUD telemetry
     this.callbacks.onTelemetry?.({
       speedKmh: this.physics.getSpeedKmh(),
       gear: this.physics.gear,
@@ -305,7 +303,6 @@ export class RaceController {
       speedRatio
     });
 
-    // 9. Win / Lose Checks
     if (this.physics.fuel <= 0) {
       this.finishRace(false, 'Fuel Tank Exhausted!');
       return;
@@ -324,63 +321,64 @@ export class RaceController {
     this.playerCar.root.position.set(tf.x, tf.y, tf.z);
     this.playerCar.root.rotation.y = tf.yaw;
 
-    // Suspension pitch/roll
     this.playerCar.chassisGroup.rotation.x = this.physics.chassisPitch;
     this.playerCar.chassisGroup.rotation.z = this.physics.chassisRoll;
 
-    // Front steering & all-wheel rotation
     for (const piv of this.playerCar.frontWheelPivots) {
       piv.rotation.y = -this.physics.steerAngle;
     }
     for (const w of this.playerCar.wheels) {
-      w.rotation.x -= (this.physics.speed * dt) / 0.34;
+      w.rotation.x -= (this.physics.speed * dt) / 0.35;
     }
 
     this.playerCar.setBraking(this.input.brake);
-    this.playerCar.setNitro(this.physics.nitroActive, 1.15);
-
+    this.playerCar.setNitro(this.physics.nitroActive, 1.2);
     return tf;
   }
 
   syncCamera(dt) {
     const tf = this.physics.getWorldTransform();
     const speedRatio = Math.max(0, this.physics.speed) / this.carConfig.physics.maxSpeed;
+    const viewMode = CAMERA_VIEWS[this.cameraViewIndex];
 
-    // Dynamic FOV boost with speed & nitro
-    const targetFov = 62 + speedRatio * 14 + (this.physics.nitroActive ? 10 : 0);
+    const baseFov = viewMode === 'hood' ? 74 : (viewMode === 'close' ? 66 : 61);
+    const targetFov = baseFov + speedRatio * 14 + (this.physics.nitroActive ? 11 : 0);
     this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 6));
     this.camera.updateProjectionMatrix();
 
-    // Follow behind the car along its heading
-    const followDist = 6.7 + (this.physics.nitroActive ? 0.65 : 0);
-    const followHeight = 2.65;
-    const camYaw = tf.yaw + this.physics.headingOffset * 0.35;
+    const shake = this.physics.shakeAmount * 0.45 + (this.physics.nitroActive ? 0.045 : 0);
+    const sx = (Math.random() - 0.5) * shake;
+    const sy = (Math.random() - 0.5) * shake;
+
+    if (viewMode === 'hood') {
+      const fwdX = -Math.sin(tf.yaw);
+      const fwdZ = -Math.cos(tf.yaw);
+      this.camera.position.set(tf.x + fwdX * 0.4 + sx, tf.y + 1.22 + sy, tf.z + fwdZ * 0.4);
+      this.camera.lookAt(tf.x + fwdX * 26, tf.y + 0.95, tf.z + fwdZ * 26);
+      return;
+    }
+
+    const followDist = (viewMode === 'close' ? 5.1 : 6.4) + speedRatio * 0.65 + (this.physics.nitroActive ? 0.7 : 0);
+    const followHeight = viewMode === 'close' ? 2.05 : 2.55;
+    const camYaw = tf.yaw + this.physics.headingOffset * 0.42;
 
     const targetX = tf.x + Math.sin(camYaw) * followDist;
     const targetY = tf.y + followHeight;
     const targetZ = tf.z + Math.cos(camYaw) * followDist;
 
-    const shake = this.physics.shakeAmount * 0.45 + (this.physics.nitroActive ? 0.04 : 0);
-    const sx = (Math.random() - 0.5) * shake;
-    const sy = (Math.random() - 0.5) * shake;
+    this.camera.position.lerp(new THREE.Vector3(targetX + sx, targetY + sy, targetZ), Math.min(1, dt * 11));
 
-    this.camera.position.lerp(new THREE.Vector3(targetX + sx, targetY + sy, targetZ), Math.min(1, dt * 10));
-
-    const lookAheadX = tf.x - Math.sin(tf.yaw) * 11;
-    const lookAheadZ = tf.z - Math.cos(tf.yaw) * 11;
-    this.camera.lookAt(lookAheadX, tf.y + 1.05, lookAheadZ);
+    const lookAheadX = tf.x - Math.sin(tf.yaw) * 12;
+    const lookAheadZ = tf.z - Math.cos(tf.yaw) * 12;
+    this.camera.lookAt(lookAheadX, tf.y + 0.98, lookAheadZ);
   }
 
   finishRace(won, reason) {
     if (this.ended) return;
     this.ended = true;
     audioEngine.stopEngine();
-
-    if (won) {
-      audioEngine.playWin();
-    } else {
-      audioEngine.playLose();
-    }
+    if (won) audioEngine.playWin();
+    else audioEngine.playLose();
 
     const th = this.levelConfig.starThresholds;
     const fuelPct = this.physics.getFuelPercent();
@@ -417,8 +415,8 @@ export class RaceController {
     if (this.rafId) cancelAnimationFrame(this.rafId);
     audioEngine.stopEngine();
     this.effects?.dispose();
+    this.postFx?.dispose();
     this.envRT?.dispose();
     this.renderer?.dispose();
   }
 }
-

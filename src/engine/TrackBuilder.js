@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ENVIRONMENTS } from '../config/levels.js';
 import { CarFactory } from './CarFactory.js';
+import { TRAFFIC_MODELS } from './AssetManager.js';
 
 function smoothstep(edge0, edge1, x) {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
@@ -16,9 +17,6 @@ function seededRandom(seed) {
   };
 }
 
-/**
- * Generates procedural canvas textures for asphalt, side routes, and finish checkered line.
- */
 function createRoadTexture(baseHex, laneColor, dashed = true, wet = false) {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
@@ -28,32 +26,67 @@ function createRoadTexture(baseHex, laneColor, dashed = true, wet = false) {
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, 256, 512);
 
-  // Subtle asphalt grain
-  for (let i = 0; i < 2400; i++) {
+  // Realistic asphalt aggregate grain & tire track wear bands
+  ctx.fillStyle = wet ? 'rgba(10,16,28,0.28)' : 'rgba(0,0,0,0.16)';
+  ctx.fillRect(42, 0, 48, 512);
+  ctx.fillRect(166, 0, 48, 512);
+
+  for (let i = 0; i < 3200; i++) {
     const x = Math.random() * 256;
     const y = Math.random() * 512;
-    const v = wet ? (Math.random() > 0.5 ? 52 : 12) : (Math.random() > 0.5 ? 48 : 22);
+    const v = wet ? (Math.random() > 0.5 ? 64 : 10) : (Math.random() > 0.5 ? 54 : 20);
     ctx.fillStyle = `rgba(${v},${v},${v + 8},0.22)`;
     ctx.fillRect(x, y, 2, 3);
   }
 
-  // Edge solid lines
+  // Edge solid shoulder lines + rumble texture
   ctx.fillStyle = laneColor;
-  ctx.fillRect(8, 0, 5, 512);
-  ctx.fillRect(243, 0, 5, 512);
+  ctx.fillRect(10, 0, 6, 512);
+  ctx.fillRect(240, 0, 6, 512);
 
-  // Center dashed lines
+  // Multi-lane dashed markings
   if (dashed) {
-    ctx.fillStyle = 'rgba(255,255,255,0.72)';
-    for (let y = 16; y < 512; y += 64) {
-      ctx.fillRect(125, y, 6, 34);
+    ctx.fillStyle = 'rgba(255,255,255,0.78)';
+    for (let y = 14; y < 512; y += 64) {
+      ctx.fillRect(125, y, 6, 36);
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    for (let y = 30; y < 512; y += 64) {
+      ctx.fillRect(66, y, 3, 24);
+      ctx.fillRect(187, y, 3, 24);
     }
   }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+function createBuildingWindowTexture(accentHex = '#00f0ff', night = true) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = night ? '#0b1020' : '#334155';
+  ctx.fillRect(0, 0, 128, 256);
+
+  for (let y = 8; y < 248; y += 16) {
+    for (let x = 8; x < 120; x += 14) {
+      const lit = Math.random() > (night ? 0.42 : 0.72);
+      if (lit) {
+        ctx.fillStyle = Math.random() > 0.85 ? accentHex : (night ? '#fef08a' : '#cbd5e1');
+        ctx.fillRect(x, y, 9, 10);
+      } else {
+        ctx.fillStyle = 'rgba(15,23,42,0.75)';
+        ctx.fillRect(x, y, 9, 10);
+      }
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
   return tex;
 }
 
@@ -65,6 +98,7 @@ export class TrackBuilder {
     this.rand = seededRandom(level.id * 9173 + 1337);
 
     this.group = new THREE.Group();
+    this.skyDome = null;
     this.fuelPickups = [];
     this.fuelStations = [];
     this.nitroPads = [];
@@ -74,10 +108,6 @@ export class TrackBuilder {
     this.animatedObjects = [];
   }
 
-  /**
-   * Evaluates main track center in world coordinates at longitudinal distance s (meters).
-   * Note: car drives forward along -Z! So world Z = -s.
-   */
   getCenterAt(s) {
     const { ampX, freqX, ampY, freqY } = this.level.curveProfile;
     const L = this.level.length;
@@ -96,14 +126,9 @@ export class TrackBuilder {
   getTangentYawAt(s) {
     const p1 = this.getCenterAt(Math.max(0, s - 2));
     const p2 = this.getCenterAt(Math.min(this.level.length, s + 2));
-    const dx = p2.x - p1.x;
-    const dz = p2.z - p1.z; // negative
-    return Math.atan2(-dx, -dz);
+    return Math.atan2(-(p2.x - p1.x), -(p2.z - p1.z));
   }
 
-  /**
-   * Returns side route lateral offset relative to main centerline if active at s.
-   */
   getSideRouteAt(s) {
     for (const r of this.level.sideRoutes) {
       if (s >= r.startS && s <= r.endS) {
@@ -117,40 +142,24 @@ export class TrackBuilder {
         const lateralOffset = THREE.MathUtils.lerp(baseAttach, targetOffset, blend);
         const separated = blend > 0.42;
 
-        return {
-          route: r,
-          lateralOffset,
-          width: r.width,
-          blend,
-          separated
-        };
+        return { route: r, lateralOffset, width: r.width, blend, separated };
       }
     }
     return null;
   }
 
-  /**
-   * Returns drivable lateral corridors relative to main centerline at longitudinal s.
-   * Used by physics for smooth branching onto risky side routes & guardrail collision.
-   */
   getDriveCorridors(s, currentRelX) {
     const mainHalf = this.level.mainWidth * 0.5 - 0.85;
     const sideInfo = this.getSideRouteAt(s);
 
     if (!sideInfo) {
-      return {
-        minX: -mainHalf,
-        maxX: mainHalf,
-        onSideRoute: false,
-        nearSideRoute: null
-      };
+      return { minX: -mainHalf, maxX: mainHalf, onSideRoute: false, nearSideRoute: null };
     }
 
     const sideHalf = sideInfo.width * 0.5 - 0.7;
     const sideMin = sideInfo.lateralOffset - sideHalf;
     const sideMax = sideInfo.lateralOffset + sideHalf;
 
-    // Junction zone (entry/exit): unified wide corridor bridging main and side route!
     if (!sideInfo.separated) {
       return {
         minX: Math.min(-mainHalf, sideMin),
@@ -160,29 +169,19 @@ export class TrackBuilder {
       };
     }
 
-    // Separated zone: pick whichever branch the player committed to
     const distMain = Math.abs(currentRelX);
     const distSide = Math.abs(currentRelX - sideInfo.lateralOffset);
     if (distSide < distMain) {
-      return {
-        minX: sideMin,
-        maxX: sideMax,
-        onSideRoute: true,
-        nearSideRoute: sideInfo
-      };
+      return { minX: sideMin, maxX: sideMax, onSideRoute: true, nearSideRoute: sideInfo };
     }
-    return {
-      minX: -mainHalf,
-      maxX: mainHalf,
-      onSideRoute: false,
-      nearSideRoute: sideInfo
-    };
+    return { minX: -mainHalf, maxX: mainHalf, onSideRoute: false, nearSideRoute: sideInfo };
   }
 
   build() {
     this.buildSkyAndGround();
     this.buildMainRoad();
     this.buildSideRoutes();
+    this.buildGuardrails();
     this.buildEntities();
     this.buildEnvironmentProps();
     this.buildFinishGantry();
@@ -190,26 +189,54 @@ export class TrackBuilder {
   }
 
   buildSkyAndGround() {
-    // Large ground plane following level length
-    const groundGeo = new THREE.PlaneGeometry(1600, this.level.length + 1200, 1, 1);
+    // Gradient Atmospheric Sky Dome
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        topColor: { value: new THREE.Color(this.env.skyTop) },
+        bottomColor: { value: new THREE.Color(this.env.skyHorizon) }
+      },
+      vertexShader: `
+        varying vec3 vWorldPosition;
+        void main() {
+          vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+          vWorldPosition = worldPosition.xyz;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 topColor;
+        uniform vec3 bottomColor;
+        varying vec3 vWorldPosition;
+        void main() {
+          float h = normalize(vWorldPosition).y;
+          gl_FragColor = vec4(mix(bottomColor, topColor, max(pow(max(h, 0.0), 0.55), 0.0)), 1.0);
+        }
+      `
+    });
+    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(620, 24, 16), skyMat);
+    this.group.add(this.skyDome);
+
+    // Main terrain bed + coastal ocean shimmer
+    const groundGeo = new THREE.PlaneGeometry(1800, this.level.length + 1400, 1, 1);
     groundGeo.rotateX(-Math.PI / 2);
     const groundMat = new THREE.MeshStandardMaterial({
       color: new THREE.Color(this.env.groundColor),
-      roughness: this.env.props === 'coastal_highway' ? 0.25 : 0.92,
-      metalness: this.env.props === 'coastal_highway' ? 0.55 : 0.05
+      roughness: this.env.props === 'coastal_highway' ? 0.14 : 0.92,
+      metalness: this.env.props === 'coastal_highway' ? 0.72 : 0.06
     });
     const ground = new THREE.Mesh(groundGeo, groundMat);
-    ground.position.set(0, -1.6, -this.level.length * 0.5);
+    ground.position.set(0, -1.8, -this.level.length * 0.5);
     ground.receiveShadow = this.quality.shadows;
     this.group.add(ground);
   }
 
-  buildRoadRibbon(sampleFn, halfWidthFn, step, colorHex, laneColor, dashed, curbA, curbB, isSide = false) {
+  buildRoadRibbon(sampleFn, halfWidthFn, colorHex, laneColor, dashed, curbA, curbB, isSide = false) {
     const positions = [];
     const normals = [];
     const uvs = [];
     const indices = [];
-
     const curbPos = [];
     const curbColors = [];
     const curbIdx = [];
@@ -220,33 +247,25 @@ export class TrackBuilder {
     for (let i = 0; i < points.length; i++) {
       const p = points[i];
       const hw = halfWidthFn(p.s);
-      if (i > 0) {
-        vCoord += (p.s - points[i - 1].s) / 14;
-      }
+      if (i > 0) vCoord += (p.s - points[i - 1].s) / 14;
 
-      positions.push(p.x - hw, p.y, p.z);
-      positions.push(p.x + hw, p.y, p.z);
+      positions.push(p.x - hw, p.y, p.z, p.x + hw, p.y, p.z);
       normals.push(0, 1, 0, 0, 1, 0);
       uvs.push(0, vCoord, 1, vCoord);
 
-      // Curb strips
-      const cw = 0.65;
+      const cw = 0.68;
       const cColor = new THREE.Color(i % 2 === 0 ? curbA : curbB);
-      // Left curb
-      curbPos.push(p.x - hw - cw, p.y + 0.03, p.z);
-      curbPos.push(p.x - hw, p.y + 0.03, p.z);
-      // Right curb
-      curbPos.push(p.x + hw, p.y + 0.03, p.z);
-      curbPos.push(p.x + hw + cw, p.y + 0.03, p.z);
-
-      for (let k = 0; k < 4; k++) {
-        curbColors.push(cColor.r, cColor.g, cColor.b);
-      }
+      curbPos.push(
+        p.x - hw - cw, p.y + 0.04, p.z,
+        p.x - hw, p.y + 0.04, p.z,
+        p.x + hw, p.y + 0.04, p.z,
+        p.x + hw + cw, p.y + 0.04, p.z
+      );
+      for (let k = 0; k < 4; k++) curbColors.push(cColor.r, cColor.g, cColor.b);
 
       if (i < points.length - 1) {
         const a = i * 2;
         indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-
         const ca = i * 4;
         curbIdx.push(ca, ca + 1, ca + 4, ca + 1, ca + 5, ca + 4);
         curbIdx.push(ca + 2, ca + 3, ca + 6, ca + 3, ca + 7, ca + 6);
@@ -262,13 +281,13 @@ export class TrackBuilder {
     const tex = createRoadTexture(colorHex, laneColor, dashed, this.env.rain);
     const roadMat = new THREE.MeshStandardMaterial({
       map: tex,
-      roughness: this.env.rain ? 0.18 : 0.72,
-      metalness: this.env.rain ? 0.45 : 0.12
+      roughness: this.env.rain ? 0.14 : 0.68,
+      metalness: this.env.rain ? 0.55 : 0.14
     });
 
     const roadMesh = new THREE.Mesh(roadGeo, roadMat);
     roadMesh.receiveShadow = this.quality.shadows;
-    if (isSide) roadMesh.position.y = 0.015;
+    if (isSide) roadMesh.position.y = 0.02;
     this.group.add(roadMesh);
 
     const curbGeo = new THREE.BufferGeometry();
@@ -278,12 +297,11 @@ export class TrackBuilder {
     curbGeo.computeVertexNormals();
     const curbMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.45,
+      roughness: 0.4,
       emissive: this.env.night ? new THREE.Color(curbA) : new THREE.Color(0x000000),
-      emissiveIntensity: this.env.night ? 0.35 : 0
+      emissiveIntensity: this.env.night ? 0.45 : 0
     });
-    const curbMesh = new THREE.Mesh(curbGeo, curbMat);
-    this.group.add(curbMesh);
+    this.group.add(new THREE.Mesh(curbGeo, curbMat));
   }
 
   buildMainRoad() {
@@ -298,7 +316,6 @@ export class TrackBuilder {
         return pts;
       },
       () => this.level.mainWidth * 0.5,
-      step,
       this.env.roadColor,
       '#e2e8f0',
       true,
@@ -317,26 +334,14 @@ export class TrackBuilder {
           for (let s = r.startS; s <= r.endS; s += step) {
             const c = this.getCenterAt(s);
             const info = this.getSideRouteAt(s);
-            pts.push({
-              s,
-              x: c.x + (info ? info.lateralOffset : 0),
-              y: c.y + 0.02,
-              z: c.z
-            });
+            pts.push({ s, x: c.x + (info ? info.lateralOffset : 0), y: c.y + 0.02, z: c.z });
           }
-          // Ensure exact end point
           const cEnd = this.getCenterAt(r.endS);
           const infoEnd = this.getSideRouteAt(r.endS);
-          pts.push({
-            s: r.endS,
-            x: cEnd.x + (infoEnd ? infoEnd.lateralOffset : 0),
-            y: cEnd.y + 0.02,
-            z: cEnd.z
-          });
+          pts.push({ s: r.endS, x: cEnd.x + (infoEnd ? infoEnd.lateralOffset : 0), y: cEnd.y + 0.02, z: cEnd.z });
           return pts;
         },
         () => r.width * 0.5,
-        step,
         this.env.sideRoadColor,
         '#f59e0b',
         false,
@@ -344,10 +349,55 @@ export class TrackBuilder {
         '#f59e0b',
         true
       );
-
-      // Glowing Fuel Route Entrance Arch / Directional Beacons
       this.buildRouteSignpost(r.startS + 15, r.side);
     }
+  }
+
+  /**
+   * Builds continuous metallic W-beam highway guardrails & support posts.
+   */
+  buildGuardrails() {
+    const railMat = new THREE.MeshStandardMaterial({
+      color: 0x94a3b8,
+      metalness: 0.78,
+      roughness: 0.35
+    });
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6, roughness: 0.5 });
+    const postGeo = new THREE.BoxGeometry(0.14, 0.9, 0.14);
+
+    const buildRailSide = (side) => {
+      const pts = [];
+      for (let s = 0; s <= this.level.length; s += 16) {
+        const info = this.getSideRouteAt(s);
+        // Leave gap on the fork opening so player smoothly enters/exits side routes
+        if (info && info.route.side === side && !info.separated) {
+          if (pts.length > 1) {
+            const curve = new THREE.CatmullRomCurve3(pts);
+            this.group.add(new THREE.Mesh(new THREE.TubeGeometry(curve, pts.length * 2, 0.12, 6, false), railMat));
+          }
+          pts.length = 0;
+          continue;
+        }
+        const c = this.getCenterAt(s);
+        const edgeX = info && info.route.side === side && info.separated
+          ? c.x + info.lateralOffset + side * (info.width * 0.5 + 0.75)
+          : c.x + side * (this.level.mainWidth * 0.5 + 0.75);
+        pts.push(new THREE.Vector3(edgeX, c.y + 0.68, c.z));
+
+        if (s % 32 === 0) {
+          const post = new THREE.Mesh(postGeo, postMat);
+          post.position.set(edgeX, c.y + 0.42, c.z);
+          this.group.add(post);
+        }
+      }
+      if (pts.length > 1) {
+        const curve = new THREE.CatmullRomCurve3(pts);
+        this.group.add(new THREE.Mesh(new THREE.TubeGeometry(curve, pts.length * 2, 0.12, 6, false), railMat));
+      }
+    };
+
+    buildRailSide(-1);
+    buildRailSide(1);
   }
 
   buildRouteSignpost(s, side) {
@@ -357,82 +407,68 @@ export class TrackBuilder {
     signGroup.position.set(c.x + side * (mainHalf + 1.4), c.y, c.z);
 
     const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.14, 0.14, 5.2, 8),
-      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7 })
+      new THREE.CylinderGeometry(0.14, 0.14, 5.4, 10),
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.75 })
     );
-    pole.position.y = 2.6;
+    pole.position.y = 2.7;
     signGroup.add(pole);
 
     const board = new THREE.Mesh(
-      new THREE.BoxGeometry(3.4, 1.35, 0.22),
+      new THREE.BoxGeometry(3.5, 1.35, 0.24),
       new THREE.MeshStandardMaterial({
         color: 0x064e3b,
         emissive: 0x10b981,
-        emissiveIntensity: 1.4
+        emissiveIntensity: 1.8
       })
     );
-    board.position.set(-side * 0.8, 4.7, 0);
+    board.position.set(-side * 0.85, 4.9, 0);
     signGroup.add(board);
 
-    // Glowing green chevron arrow bars
-    const chevMat = new THREE.MeshBasicMaterial({ color: 0x34d399 });
-    const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.45, 0.9, 4), chevMat);
+    const arrow = new THREE.Mesh(
+      new THREE.ConeGeometry(0.46, 0.95, 4),
+      new THREE.MeshBasicMaterial({ color: 0x34d399 })
+    );
     arrow.rotation.z = side > 0 ? -Math.PI / 2 : Math.PI / 2;
-    arrow.position.set(-side * 0.8, 4.7, 0.18);
+    arrow.position.set(-side * 0.85, 4.9, 0.18);
     signGroup.add(arrow);
-
     this.group.add(signGroup);
   }
 
   buildEntities() {
-    // 1. Shared geometries & materials for pooled/instanced pickups & hazards
-    const fuelGeo = new THREE.CylinderGeometry(0.52, 0.52, 1.15, 14);
+    const fuelGeo = new THREE.CylinderGeometry(0.54, 0.54, 1.2, 16);
     const fuelMat = new THREE.MeshStandardMaterial({
       color: 0x10b981,
-      emissive: 0x059669,
-      emissiveIntensity: 1.6,
-      metalness: 0.4,
-      roughness: 0.25
+      emissive: 0x10b981,
+      emissiveIntensity: 1.9,
+      metalness: 0.5,
+      roughness: 0.2
     });
-    const fuelRingGeo = new THREE.TorusGeometry(0.85, 0.06, 8, 24);
+    const fuelRingGeo = new THREE.TorusGeometry(0.92, 0.065, 8, 28);
     const fuelRingMat = new THREE.MeshBasicMaterial({ color: 0x34d399 });
 
-    const nitroGeo = new THREE.BoxGeometry(2.2, 0.12, 4.2);
-    const nitroMat = new THREE.MeshBasicMaterial({
-      color: 0x00f0ff,
-      transparent: true,
-      opacity: 0.82
-    });
+    const nitroGeo = new THREE.BoxGeometry(2.3, 0.12, 4.4);
+    const nitroMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff, transparent: true, opacity: 0.88 });
 
-    const barrierGeo = new THREE.BoxGeometry(2.3, 1.05, 0.95);
-    const barrierMat = new THREE.MeshStandardMaterial({
-      color: 0xf59e0b,
-      roughness: 0.55,
-      metalness: 0.2
-    });
-    const stripeMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.7 });
+    const barrierGeo = new THREE.BoxGeometry(2.35, 1.05, 0.95);
+    const barrierMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.5, metalness: 0.25 });
+    const stripeMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.6 });
 
-    const oilGeo = new THREE.CircleGeometry(1.9, 18);
+    const oilGeo = new THREE.CircleGeometry(2.0, 20);
     oilGeo.rotateX(-Math.PI / 2);
-    const oilMat = new THREE.MeshPhysicalMaterial({
-      color: 0x09090b,
-      roughness: 0.05,
-      metalness: 0.85,
-      clearcoat: 1.0
-    });
+    const oilMat = new THREE.MeshPhysicalMaterial({ color: 0x09090b, roughness: 0.04, metalness: 0.9, clearcoat: 1.0 });
 
     const spawnFuel = (s, relX, value = 22) => {
       const c = this.getCenterAt(s);
       const grp = new THREE.Group();
       const drum = new THREE.Mesh(fuelGeo, fuelMat);
-      drum.position.y = 0.85;
+      drum.position.y = 0.88;
       const ring = new THREE.Mesh(fuelRingGeo, fuelRingMat);
       ring.rotation.x = Math.PI / 2;
-      ring.position.y = 0.25;
+      ring.position.y = 0.26;
       grp.add(drum, ring);
       grp.position.set(c.x + relX, c.y, c.z);
       this.group.add(grp);
-      this.fuelPickups.push({ s, relX, mesh: grp, value, collected: false, radius: 1.85 });
+      this.fuelPickups.push({ s, relX, mesh: grp, value, collected: false, radius: 1.9 });
       this.animatedObjects.push({ mesh: drum, type: 'spin' });
     };
 
@@ -442,7 +478,7 @@ export class TrackBuilder {
       pad.position.set(c.x + relX, c.y + 0.06, c.z);
       pad.rotation.y = this.getTangentYawAt(s);
       this.group.add(pad);
-      this.nitroPads.push({ s, relX, mesh: pad, triggered: false, radius: 2.3 });
+      this.nitroPads.push({ s, relX, mesh: pad, triggered: false, radius: 2.35 });
     };
 
     const spawnObstacle = (s, relX) => {
@@ -451,8 +487,8 @@ export class TrackBuilder {
       const box = new THREE.Mesh(barrierGeo, barrierMat);
       box.position.y = 0.52;
       box.castShadow = this.quality.shadows;
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(2.34, 0.24, 0.99), stripeMat);
-      cap.position.y = 0.75;
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.24, 0.98), stripeMat);
+      cap.position.y = 0.76;
       grp.add(box, cap);
       grp.position.set(c.x + relX, c.y, c.z);
       grp.rotation.y = this.getTangentYawAt(s);
@@ -460,7 +496,6 @@ export class TrackBuilder {
       this.obstacles.push({ s, relX, mesh: grp, halfW: 1.25, halfL: 0.7, hitCooldown: 0 });
     };
 
-    // A) Sparse main road fuel pickups (few, forcing side route decisions!)
     const mainFuelCount = Math.max(2, Math.floor(this.level.length / 850));
     for (let i = 0; i < mainFuelCount; i++) {
       const s = 320 + ((this.level.length - 500) * (i + 0.5)) / mainFuelCount;
@@ -468,7 +503,6 @@ export class TrackBuilder {
       spawnFuel(s, lane, 14);
     }
 
-    // Main road nitro pads
     const mainNitroCount = 4 + Math.floor(this.level.id / 3);
     for (let i = 0; i < mainNitroCount; i++) {
       const s = 260 + ((this.level.length - 450) * (i + 0.3)) / mainNitroCount;
@@ -476,7 +510,6 @@ export class TrackBuilder {
       spawnNitroPad(s, lane);
     }
 
-    // B) Side route rich Fuel Canisters, Hazards, Nitro Pads & Fuel Stations
     for (const r of this.level.sideRoutes) {
       const spanStart = r.startS + 75;
       const spanEnd = r.endS - 75;
@@ -510,23 +543,23 @@ export class TrackBuilder {
 
         const station = new THREE.Group();
         const canopy = new THREE.Mesh(
-          new THREE.BoxGeometry(r.width + 1.2, 0.35, 9),
-          new THREE.MeshStandardMaterial({ color: 0x065f46, emissive: 0x10b981, emissiveIntensity: 0.7 })
+          new THREE.BoxGeometry(r.width + 1.4, 0.38, 9.5),
+          new THREE.MeshStandardMaterial({ color: 0x065f46, emissive: 0x10b981, emissiveIntensity: 1.0 })
         );
-        canopy.position.y = 4.4;
+        canopy.position.y = 4.5;
         station.add(canopy);
 
-        const pillarGeo = new THREE.BoxGeometry(0.45, 4.4, 0.45);
-        const pillarMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.6 });
+        const pillarGeo = new THREE.BoxGeometry(0.45, 4.5, 0.45);
+        const pillarMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.65 });
         [[-r.width * 0.46, -3.5], [r.width * 0.46, -3.5], [-r.width * 0.46, 3.5], [r.width * 0.46, 3.5]].forEach(([px, pz]) => {
           const p = new THREE.Mesh(pillarGeo, pillarMat);
-          p.position.set(px, 2.2, pz);
+          p.position.set(px, 2.25, pz);
           station.add(p);
         });
 
         const padZone = new THREE.Mesh(
-          new THREE.PlaneGeometry(r.width * 0.8, 8),
-          new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.35 })
+          new THREE.PlaneGeometry(r.width * 0.85, 8.5),
+          new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.42 })
         );
         padZone.rotation.x = -Math.PI / 2;
         padZone.position.y = 0.05;
@@ -534,18 +567,16 @@ export class TrackBuilder {
 
         station.position.set(c.x + relX, c.y, c.z);
         this.group.add(station);
-        this.fuelStations.push({ s: sMid, relX, radius: 4.5, used: false });
+        this.fuelStations.push({ s: sMid, relX, radius: 4.6, used: false });
       }
     }
 
-    // C) Main road static obstacles
     for (let i = 0; i < this.level.obstacleCount; i++) {
       const s = 280 + ((this.level.length - 440) * (i + this.rand() * 0.6)) / this.level.obstacleCount;
       const lane = (this.rand() - 0.5) * (this.level.mainWidth * 0.7);
       spawnObstacle(s, lane);
     }
 
-    // D) Oil Slicks
     for (let i = 0; i < (this.level.oilSlickCount || 0); i++) {
       const s = 300 + ((this.level.length - 480) * (i + 0.5)) / this.level.oilSlickCount;
       const lane = (this.rand() - 0.5) * (this.level.mainWidth * 0.65);
@@ -553,36 +584,23 @@ export class TrackBuilder {
       const oil = new THREE.Mesh(oilGeo, oilMat);
       oil.position.set(c.x + lane, c.y + 0.04, c.z);
       this.group.add(oil);
-      this.oilSlicks.push({ s, relX: lane, radius: 2.1 });
+      this.oilSlicks.push({ s, relX: lane, radius: 2.15 });
     }
 
-    // E) Moving Traffic Vehicles
-    const trafficColors = ['#94a3b8', '#38bdf8', '#facc15', '#fb7185', '#a855f7', '#cbd5e1'];
-    const trafficConfig = {
-      bodyStyle: {
-        length: 4.3,
-        width: 1.88,
-        height: 1.32,
-        noseSlope: 0.14,
-        cabinLength: 2.0,
-        wingType: 'lip',
-        exhaustCount: 2,
-        headlightStyle: 'quad_halo',
-        hasSideScoops: false,
-        hasRoofScoop: false
-      }
-    };
-
+    // Real GLB AI Traffic Vehicles
+    const trafficColors = ['#94a3b8', '#38bdf8', '#facc15', '#fb7185', '#a855f7', '#e2e8f0'];
     for (let i = 0; i < this.level.trafficDensity; i++) {
       const s = 260 + ((this.level.length - 420) * i) / Math.max(1, this.level.trafficDensity);
       const laneSide = i % 2 === 0 ? -1 : 1;
       const relX = laneSide * (this.level.mainWidth * 0.24 + this.rand() * 1.1);
       const color = trafficColors[i % trafficColors.length];
-      const car = CarFactory.createCar(trafficConfig, {
+      const modelUrl = TRAFFIC_MODELS[i % TRAFFIC_MODELS.length];
+      const car = CarFactory.createFromGLB({ modelUrl, design: { length: 4.4, width: 1.9 } }, {
         forTraffic: true,
         paintHex: color,
         includeLightCones: false
       });
+      car.setHeadlights(this.env.night || this.env.rain);
       const c = this.getCenterAt(s);
       car.root.position.set(c.x + relX, c.y, c.z);
       this.group.add(car.root);
@@ -591,7 +609,7 @@ export class TrackBuilder {
         wheels: car.wheels,
         s,
         relX,
-        speed: 18 + this.rand() * 16, // m/s moving forward along track
+        speed: 19 + this.rand() * 17,
         halfW: 1.05,
         halfL: 2.25,
         hitCooldown: 0
@@ -601,114 +619,149 @@ export class TrackBuilder {
 
   buildEnvironmentProps() {
     const propsType = this.env.props;
-    const step = Math.round(34 / this.quality.propDensity);
+    const step = Math.round(32 / this.quality.propDensity);
     const L = this.level.length;
 
-    // Materials reused across props
-    const darkMetal = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.6, roughness: 0.4 });
+    const darkMetal = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.7, roughness: 0.35 });
     const lightBulbMat = new THREE.MeshBasicMaterial({ color: this.env.night ? 0x38bdf8 : 0xfef08a });
     const neonMats = [
       new THREE.MeshBasicMaterial({ color: 0x00f0ff }),
       new THREE.MeshBasicMaterial({ color: 0xe11d48 }),
       new THREE.MeshBasicMaterial({ color: 0xa855f7 })
     ];
+    const windowTex = createBuildingWindowTexture(this.env.curbA, this.env.night);
+    const bldgMat = new THREE.MeshStandardMaterial({
+      map: windowTex,
+      roughness: 0.45,
+      metalness: 0.4,
+      emissive: this.env.night ? new THREE.Color(0x1e293b) : new THREE.Color(0x000000),
+      emissiveMap: windowTex,
+      emissiveIntensity: this.env.night ? 1.1 : 0
+    });
 
     for (let s = 40; s < L + 40; s += step) {
       const c = this.getCenterAt(Math.min(L, s));
       const yaw = this.getTangentYawAt(Math.min(L, s));
-      const sideMargin = this.level.mainWidth * 0.5 + 11;
+      const sideMargin = this.level.mainWidth * 0.5 + 12;
 
-      // Streetlights in urban/night/tunnel/rainy environments
-      if (['neon_city', 'night_circuit', 'rainy_city', 'modern_highway'].includes(propsType)) {
+      // Overhead Highway Gantries every ~220m
+      if (s % 220 < step && propsType !== 'tunnel_racing') {
+        const gw = this.level.mainWidth + 5;
+        const archGrp = new THREE.Group();
+        archGrp.position.set(c.x, c.y, c.z);
+        archGrp.rotation.y = yaw;
+        const pL = new THREE.Mesh(new THREE.BoxGeometry(0.45, 7.2, 0.45), darkMetal);
+        pL.position.set(-gw * 0.5, 3.6, 0);
+        const pR = new THREE.Mesh(new THREE.BoxGeometry(0.45, 7.2, 0.45), darkMetal);
+        pR.position.set(gw * 0.5, 3.6, 0);
+        const cross = new THREE.Mesh(new THREE.BoxGeometry(gw + 0.6, 0.65, 0.55), darkMetal);
+        cross.position.set(0, 7.0, 0);
+        const neonBar = new THREE.Mesh(new THREE.BoxGeometry(gw * 0.85, 0.14, 0.62), neonMats[s % neonMats.length]);
+        neonBar.position.set(0, 6.75, 0);
+        archGrp.add(pL, pR, cross, neonBar);
+        this.group.add(archGrp);
+      }
+
+      // Elevated Bridge / Viaduct Support Piers when road climbs
+      if (c.y > 2.2) {
+        const pier = new THREE.Mesh(new THREE.BoxGeometry(this.level.mainWidth * 0.72, c.y + 2, 1.4), darkMetal);
+        pier.position.set(c.x, (c.y - 2) * 0.5, c.z);
+        pier.rotation.y = yaw;
+        this.group.add(pier);
+      }
+
+      // Curved Streetlights
+      if (['neon_city', 'night_circuit', 'rainy_city', 'modern_highway', 'coastal_highway'].includes(propsType)) {
         [-1, 1].forEach(side => {
           const info = this.getSideRouteAt(s);
-          if (info && info.route.side === side) return; // Don't block side route!
-          const pole = new THREE.Mesh(new THREE.BoxGeometry(0.22, 6.2, 0.22), darkMetal);
-          pole.position.set(c.x + side * (this.level.mainWidth * 0.5 + 1.6), c.y + 3.1, c.z);
-          const lamp = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.16, 0.35), lightBulbMat);
-          lamp.position.set(c.x + side * (this.level.mainWidth * 0.5 + 0.9), c.y + 6.1, c.z);
-          this.group.add(pole, lamp);
+          if (info && info.route.side === side) return;
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.14, 6.6, 8), darkMetal);
+          pole.position.set(c.x + side * (this.level.mainWidth * 0.5 + 1.5), c.y + 3.3, c.z);
+          const arm = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.12, 0.12), darkMetal);
+          arm.position.set(c.x + side * (this.level.mainWidth * 0.5 + 0.75), c.y + 6.5, c.z);
+          const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.12, 0.32), lightBulbMat);
+          lamp.position.set(c.x + side * (this.level.mainWidth * 0.5 + 0.2), c.y + 6.42, c.z);
+          this.group.add(pole, arm, lamp);
         });
       }
 
-      // Tunnel arches
       if (propsType === 'tunnel_racing') {
-        const arch = new THREE.Mesh(
-          new THREE.TorusGeometry(19, 1.3, 8, 20, Math.PI),
-          darkMetal
-        );
+        const arch = new THREE.Mesh(new THREE.TorusGeometry(21, 1.8, 10, 22, Math.PI), darkMetal);
         arch.position.set(c.x, c.y, c.z);
         arch.rotation.y = yaw;
         this.group.add(arch);
 
-        const strip = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.22, 0.8), neonMats[s % neonMats.length]);
-        strip.position.set(c.x, c.y + 17.5, c.z);
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.24, 0.9), neonMats[s % neonMats.length]);
+        strip.position.set(c.x, c.y + 18.8, c.z);
         this.group.add(strip);
         continue;
       }
 
-      // Environment-specific landmarks on left and right
       [-1, 1].forEach(side => {
         const info = this.getSideRouteAt(s);
         const extraDist = info && info.route.side === side ? 24 : 0;
         const xPos = c.x + side * (sideMargin + extraDist + this.rand() * 14);
 
         if (propsType === 'neon_city' || propsType === 'rainy_city' || propsType === 'night_circuit') {
-          const h = 18 + this.rand() * 38;
-          const w = 9 + this.rand() * 10;
-          const bldg = new THREE.Mesh(
-            new THREE.BoxGeometry(w, h, w),
-            new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.5 })
-          );
+          const h = 22 + this.rand() * 44;
+          const w = 10 + this.rand() * 11;
+          const bldg = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), bldgMat);
           bldg.position.set(xPos, c.y + h * 0.5 - 2, c.z);
-          this.group.add(bldg);
-
+          const crown = new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, 4.5, w * 0.72), darkMetal);
+          crown.position.set(xPos, c.y + h + 0.25, c.z);
           const neonStrip = new THREE.Mesh(
-            new THREE.BoxGeometry(w + 0.2, 0.65, w + 0.2),
+            new THREE.BoxGeometry(w + 0.25, 0.55, w + 0.25),
             neonMats[Math.floor(this.rand() * neonMats.length)]
           );
-          neonStrip.position.set(xPos, c.y + h * (0.45 + this.rand() * 0.45), c.z);
-          this.group.add(neonStrip);
+          neonStrip.position.set(xPos, c.y + h * 0.82, c.z);
+          this.group.add(bldg, crown, neonStrip);
         } else if (propsType === 'desert_highway') {
-          const h = 10 + this.rand() * 24;
+          const h = 12 + this.rand() * 26;
           const mesa = new THREE.Mesh(
-            new THREE.CylinderGeometry(3 + this.rand() * 5, 7 + this.rand() * 7, h, 7),
+            new THREE.CylinderGeometry(3.5 + this.rand() * 5, 8 + this.rand() * 8, h, 8),
             new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.92 })
           );
-          mesa.position.set(xPos + side * 6, c.y + h * 0.5 - 2, c.z);
+          mesa.position.set(xPos + side * 7, c.y + h * 0.5 - 2, c.z);
           this.group.add(mesa);
         } else if (propsType === 'mountain_roads' || propsType === 'extreme_mountain') {
-          const h = 18 + this.rand() * 32;
+          const h = 22 + this.rand() * 38;
           const peak = new THREE.Mesh(
-            new THREE.ConeGeometry(8 + this.rand() * 8, h, 6),
+            new THREE.ConeGeometry(10 + this.rand() * 9, h, 7),
             new THREE.MeshStandardMaterial({
               color: propsType === 'extreme_mountain' ? 0x1e293b : 0x475569,
               roughness: 0.88
             })
           );
-          peak.position.set(xPos + side * 8, c.y + h * 0.5 - 3, c.z);
+          peak.position.set(xPos + side * 9, c.y + h * 0.5 - 3, c.z);
           this.group.add(peak);
         } else if (propsType === 'industrial_zone') {
-          const h = 12 + this.rand() * 18;
+          const h = 14 + this.rand() * 20;
           const silo = new THREE.Mesh(
-            new THREE.CylinderGeometry(3.2, 3.2, h, 12),
-            new THREE.MeshStandardMaterial({ color: 0x52525b, metalness: 0.6, roughness: 0.5 })
+            new THREE.CylinderGeometry(3.6, 3.6, h, 14),
+            new THREE.MeshStandardMaterial({ color: 0x52525b, metalness: 0.65, roughness: 0.45 })
           );
           silo.position.set(xPos, c.y + h * 0.5 - 2, c.z);
-          this.group.add(silo);
+          const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.45, 8, 8), neonMats[1]);
+          beacon.position.set(xPos, c.y + h - 1.5, c.z);
+          this.group.add(silo, beacon);
         } else {
-          // Modern / Coastal trees & palms
+          // Layered Conifer / Coastal Palms
           const trunk = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.28, 0.42, 5.5, 7),
+            new THREE.CylinderGeometry(0.28, 0.45, 5.8, 8),
             new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.9 })
           );
-          trunk.position.set(xPos, c.y + 2.5, c.z);
-          const crown = new THREE.Mesh(
-            new THREE.ConeGeometry(2.6, 5.2, 7),
+          trunk.position.set(xPos, c.y + 2.6, c.z);
+          const crown1 = new THREE.Mesh(
+            new THREE.ConeGeometry(2.8, 4.4, 8),
             new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.85 })
           );
-          crown.position.set(xPos, c.y + 6.4, c.z);
-          this.group.add(trunk, crown);
+          crown1.position.set(xPos, c.y + 5.6, c.z);
+          const crown2 = new THREE.Mesh(
+            new THREE.ConeGeometry(2.1, 3.6, 8),
+            new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.82 })
+          );
+          crown2.position.set(xPos, c.y + 7.4, c.z);
+          this.group.add(trunk, crown1, crown2);
         }
       });
     }
@@ -720,25 +773,20 @@ export class TrackBuilder {
     const gantry = new THREE.Group();
     gantry.position.set(c.x, c.y, c.z);
 
-    const w = this.level.mainWidth + 3;
-    const pillarGeo = new THREE.BoxGeometry(0.8, 8.5, 0.8);
-    const pillarMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.6 });
+    const w = this.level.mainWidth + 3.5;
+    const pillarGeo = new THREE.BoxGeometry(0.85, 8.8, 0.85);
+    const pillarMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.65 });
     const leftP = new THREE.Mesh(pillarGeo, pillarMat);
-    leftP.position.set(-w * 0.5, 4.25, 0);
+    leftP.position.set(-w * 0.5, 4.4, 0);
     const rightP = new THREE.Mesh(pillarGeo, pillarMat);
-    rightP.position.set(w * 0.5, 4.25, 0);
+    rightP.position.set(w * 0.5, 4.4, 0);
 
     const banner = new THREE.Mesh(
-      new THREE.BoxGeometry(w + 1, 2.0, 0.7),
-      new THREE.MeshStandardMaterial({
-        color: 0xe11d48,
-        emissive: 0xe11d48,
-        emissiveIntensity: 0.9
-      })
+      new THREE.BoxGeometry(w + 1, 2.2, 0.75),
+      new THREE.MeshStandardMaterial({ color: 0xe11d48, emissive: 0xe11d48, emissiveIntensity: 1.4 })
     );
-    banner.position.set(0, 7.8, 0);
+    banner.position.set(0, 8.0, 0);
 
-    // Checkered line on road
     const checkCanvas = document.createElement('canvas');
     checkCanvas.width = 256;
     checkCanvas.height = 64;
@@ -749,10 +797,9 @@ export class TrackBuilder {
         ctx.fillRect(x * 16, y * 16, 16, 16);
       }
     }
-    const checkTex = new THREE.CanvasTexture(checkCanvas);
     const line = new THREE.Mesh(
-      new THREE.PlaneGeometry(this.level.mainWidth, 4),
-      new THREE.MeshBasicMaterial({ map: checkTex })
+      new THREE.PlaneGeometry(this.level.mainWidth, 4.2),
+      new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(checkCanvas) })
     );
     line.rotation.x = -Math.PI / 2;
     line.position.y = 0.06;
@@ -761,21 +808,21 @@ export class TrackBuilder {
     this.group.add(gantry);
   }
 
-  update(dt, playerS) {
-    // Animate spinning fuel canisters
+  update(dt, playerWorldPos) {
+    if (this.skyDome && playerWorldPos) {
+      this.skyDome.position.set(playerWorldPos.x, playerWorldPos.y, playerWorldPos.z);
+    }
+
     for (const item of this.animatedObjects) {
       if (item.type === 'spin' && item.mesh.visible) {
-        item.mesh.rotation.y += dt * 2.6;
-        item.mesh.position.y = 0.9 + Math.sin(performance.now() * 0.004) * 0.16;
+        item.mesh.rotation.y += dt * 2.8;
+        item.mesh.position.y = 0.9 + Math.sin(performance.now() * 0.0045) * 0.16;
       }
     }
 
-    // Move AI traffic smoothly along main road
     for (const tv of this.trafficVehicles) {
       tv.s += tv.speed * dt;
-      if (tv.s > this.level.length - 40) {
-        tv.s = 120; // Loop traffic seamlessly
-      }
+      if (tv.s > this.level.length - 40) tv.s = 120;
       if (tv.hitCooldown > 0) tv.hitCooldown -= dt;
 
       const c = this.getCenterAt(tv.s);
@@ -788,4 +835,3 @@ export class TrackBuilder {
     }
   }
 }
-
