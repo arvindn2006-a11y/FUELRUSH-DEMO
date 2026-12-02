@@ -4,18 +4,69 @@ import { CarFactory } from './CarFactory.js';
 import { PostEffects } from './PostEffects.js';
 import { assetManager } from './AssetManager.js';
 
+function createGarageFloorTextures() {
+  const diffCanvas = document.createElement('canvas');
+  diffCanvas.width = 512;
+  diffCanvas.height = 512;
+  const dctx = diffCanvas.getContext('2d');
+  dctx.fillStyle = '#0a0d14';
+  dctx.fillRect(0, 0, 512, 512);
+
+  // Subtle concrete tile grid + expansion joints
+  dctx.strokeStyle = 'rgba(255,255,255,0.04)';
+  dctx.lineWidth = 2;
+  for (let i = 0; i <= 512; i += 128) {
+    dctx.beginPath(); dctx.moveTo(i, 0); dctx.lineTo(i, 512); dctx.stroke();
+    dctx.beginPath(); dctx.moveTo(0, i); dctx.lineTo(512, i); dctx.stroke();
+  }
+  for (let i = 0; i < 4500; i++) {
+    const v = Math.random() > 0.5 ? 28 : 8;
+    dctx.fillStyle = `rgba(${v},${v + 2},${v + 6},0.22)`;
+    dctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+  }
+
+  // Wet puddle roughness map (darker = glossier wet reflection, lighter = drier concrete)
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = 256;
+  roughCanvas.height = 256;
+  const rctx = roughCanvas.getContext('2d');
+  rctx.fillStyle = '#555555';
+  rctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 18; i++) {
+    const gx = Math.random() * 256;
+    const gy = Math.random() * 256;
+    const rad = 24 + Math.random() * 52;
+    const grad = rctx.createRadialGradient(gx, gy, 2, gx, gy, rad);
+    grad.addColorStop(0, '#141414');
+    grad.addColorStop(1, 'rgba(85,85,85,0)');
+    rctx.fillStyle = grad;
+    rctx.beginPath(); rctx.arc(gx, gy, rad, 0, Math.PI * 2); rctx.fill();
+  }
+
+  const map = new THREE.CanvasTexture(diffCanvas);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(10, 10);
+
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+  roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.repeat.set(6, 6);
+
+  return { map, roughnessMap };
+}
+
 /**
- * Shared NFS Most Wanted / Asphalt 8 inspired Dark Wet-Asphalt Garage & Showroom.
- * Powers:
- *  - 'loading': Rotating hero supercar, sweeping spotlights, headlights illuminating wet floor, fog & embers
- *  - 'menu': Full-screen animated sweeping camera around the player's active supercar
- *  - 'garage': Interactive 360-degree drag/touch orbit + zoom + live paint/nitro customization
+ * Enclosed AAA Architectural Supercar Garage & Showroom.
+ * Powers 'loading', 'menu', and 'garage' seamlessly with:
+ * - Enclosed concrete/steel garage bay, ceiling trusses & glowing light-bays
+ * - Wet puddle-mapped reflective concrete floor
+ * - Volumetric spotlight cones, sweeping rim lights & soft shadows
+ * - Ambient smoke wisps & particles
  */
 export class ShowroomScene {
   constructor(canvas, qualityProfile) {
     this.canvas = canvas;
     this.qualityProfile = qualityProfile;
-    this.mode = 'loading'; // 'loading' | 'menu' | 'garage'
+    this.mode = 'loading';
     this.active = false;
     this.rafId = null;
     this.carInstance = null;
@@ -28,13 +79,13 @@ export class ShowroomScene {
     });
     this.renderer.setPixelRatio(qualityProfile.pixelRatio);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.22;
+    this.renderer.toneMappingExposure = 1.2;
     this.renderer.shadowMap.enabled = qualityProfile.shadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x04070f);
-    this.scene.fog = new THREE.FogExp2(0x04070f, 0.032);
+    this.scene.background = new THREE.Color(0x04070e);
+    this.scene.fog = new THREE.FogExp2(0x04070e, 0.026);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
@@ -44,118 +95,181 @@ export class ShowroomScene {
     this.camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 120);
     this.yaw = 0.72;
     this.targetYaw = 0.72;
-    this.pitch = 0.19;
-    this.targetPitch = 0.19;
+    this.pitch = 0.18;
+    this.targetPitch = 0.18;
     this.distance = 5.4;
     this.targetDistance = 5.4;
     this.autoRotate = true;
 
-    this.postFx = new PostEffects(this.renderer, this.scene, this.camera, qualityProfile, 0.50);
+    this.postFx = new PostEffects(this.renderer, this.scene, this.camera, qualityProfile, 0.48);
 
-    this.buildEnvironment();
+    this.buildArchitecturalGarage();
     this.bindInput();
     this.resize();
   }
 
-  buildEnvironment() {
-    // Wet glossy dark underground garage floor (controlled reflection, zero white glare)
+  buildArchitecturalGarage() {
+    const { map, roughnessMap } = createGarageFloorTextures();
     const floor = new THREE.Mesh(
-      new THREE.CircleGeometry(36, 64),
+      new THREE.PlaneGeometry(42, 42),
       new THREE.MeshPhysicalMaterial({
-        color: 0x06080f,
-        metalness: 0.52,
-        roughness: 0.28,
-        clearcoat: 0.65,
-        clearcoatRoughness: 0.18
+        map,
+        roughnessMap,
+        roughness: 0.55,
+        metalness: 0.42,
+        clearcoat: 0.75,
+        clearcoatRoughness: 0.16
       })
     );
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     this.scene.add(floor);
 
-    // Underground architectural pillars & NFS-style electric blue / deep red neon light bars
-    const colMat = new THREE.MeshStandardMaterial({ color: 0x101521, metalness: 0.7, roughness: 0.35 });
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x0b0f19, metalness: 0.35, roughness: 0.75 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x161d2c, metalness: 0.78, roughness: 0.35 });
     const cyanMat = new THREE.MeshBasicMaterial({ color: 0x00d4ff });
     const redMat = new THREE.MeshBasicMaterial({ color: 0xe11d48 });
     const orangeMat = new THREE.MeshBasicMaterial({ color: 0xff7b00 });
+    const lightPanelMat = new THREE.MeshBasicMaterial({ color: 0xdbeafe });
 
-    for (let i = 0; i < 16; i++) {
-      const a = (i * Math.PI * 2) / 16;
-      const r = 14.5;
-      const col = new THREE.Mesh(new THREE.BoxGeometry(0.55, 8.2, 0.9), colMat);
-      col.position.set(Math.cos(a) * r, 4.1, Math.sin(a) * r);
-      col.rotation.y = -a;
-      this.scene.add(col);
+    // Enclosed 4-Wall Industrial Garage Shell + Ceiling
+    const bayW = 26;
+    const bayH = 8.4;
+    const bayD = 26;
+    const walls = [
+      { pos: [0, bayH * 0.5, -bayD * 0.5], rot: [0, 0, 0] },
+      { pos: [0, bayH * 0.5, bayD * 0.5], rot: [0, Math.PI, 0] },
+      { pos: [-bayW * 0.5, bayH * 0.5, 0], rot: [0, Math.PI / 2, 0] },
+      { pos: [bayW * 0.5, bayH * 0.5, 0], rot: [0, -Math.PI / 2, 0] }
+    ];
+    walls.forEach(({ pos, rot }) => {
+      const w = new THREE.Mesh(new THREE.PlaneGeometry(bayW, bayH), wallMat);
+      w.position.set(...pos);
+      w.rotation.set(...rot);
+      this.scene.add(w);
+    });
 
-      const bar = new THREE.Mesh(
-        new THREE.BoxGeometry(0.08, 5.4, 0.12),
-        i % 3 === 0 ? redMat : (i % 3 === 1 ? cyanMat : orangeMat)
-      );
-      bar.position.set(Math.cos(a) * (r - 0.5), 3.1, Math.sin(a) * (r - 0.5));
-      bar.rotation.y = -a;
-      this.scene.add(bar);
+    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(bayW, bayD), wallMat);
+    ceiling.position.y = bayH;
+    ceiling.rotation.x = Math.PI / 2;
+    this.scene.add(ceiling);
+
+    // Structural Steel Wall Columns, Horizontal Wainscot Rails & Neon Strips
+    for (let i = -2; i <= 2; i++) {
+      const offset = i * 5.2;
+      // Back & front wall steel ribs + vertical neon accents
+      [-bayD * 0.5 + 0.25, bayD * 0.5 - 0.25].forEach((wz, sideIdx) => {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.5, bayH, 0.5), steelMat);
+        rib.position.set(offset, bayH * 0.5, wz);
+        this.scene.add(rib);
+        if (i !== 0) {
+          const neon = new THREE.Mesh(new THREE.BoxGeometry(0.08, 4.8, 0.08), sideIdx === 0 ? cyanMat : redMat);
+          neon.position.set(offset, 3.0, wz + (sideIdx === 0 ? 0.26 : -0.26));
+          this.scene.add(neon);
+        }
+      });
+
+      // Left & right wall steel ribs + overhead ceiling trusses
+      [-bayW * 0.5 + 0.25, bayW * 0.5 - 0.25].forEach((wx, sideIdx) => {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.5, bayH, 0.5), steelMat);
+        rib.position.set(wx, bayH * 0.5, offset);
+        this.scene.add(rib);
+        if (i % 2 === 0) {
+          const neon = new THREE.Mesh(new THREE.BoxGeometry(0.08, 4.4, 0.08), sideIdx === 0 ? orangeMat : cyanMat);
+          neon.position.set(wx + (sideIdx === 0 ? 0.26 : -0.26), 2.8, offset);
+          this.scene.add(neon);
+        }
+      });
+
+      // Overhead ceiling steel truss beam
+      const truss = new THREE.Mesh(new THREE.BoxGeometry(bayW, 0.45, 0.45), steelMat);
+      truss.position.set(0, bayH - 0.4, offset);
+      this.scene.add(truss);
     }
 
-    // Turntable plinth
+    // Garage Equipment Props (Tool Cabinets & Tire Racks along back corners)
+    [[-9.5, -11.4], [9.5, -11.4]].forEach(([cx, cz], idx) => {
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.35, 0.9), idx === 0 ? redMat : steelMat);
+      cab.position.set(cx, 0.68, cz);
+      const top = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.08, 0.96), steelMat);
+      top.position.set(cx, 1.38, cz);
+      this.scene.add(cab, top);
+    });
+
+    // Recessed Overhead LED Light Bays
+    for (let i = -2; i <= 2; i++) {
+      const bay = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.06, 0.24), lightPanelMat);
+      bay.position.set(0, 5.4, i * 1.75);
+      this.scene.add(bay);
+    }
+
+    // Turntable Platform
     this.turntable = new THREE.Group();
     const plinth = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.3, 3.65, 0.14, 64),
-      new THREE.MeshStandardMaterial({ color: 0x111724, metalness: 0.88, roughness: 0.2 })
+      new THREE.CylinderGeometry(3.35, 3.65, 0.12, 64),
+      new THREE.MeshStandardMaterial({ color: 0x101522, metalness: 0.85, roughness: 0.24 })
     );
-    plinth.position.y = 0.07;
+    plinth.position.y = 0.06;
     plinth.receiveShadow = true;
     this.turntable.add(plinth);
 
-    const ringOuter = new THREE.Mesh(
-      new THREE.TorusGeometry(3.46, 0.032, 12, 72),
-      cyanMat
-    );
+    const ringOuter = new THREE.Mesh(new THREE.TorusGeometry(3.48, 0.032, 12, 72), cyanMat);
     ringOuter.rotation.x = Math.PI / 2;
-    ringOuter.position.y = 0.145;
+    ringOuter.position.y = 0.125;
     this.turntable.add(ringOuter);
-    this.ringMesh = ringOuter;
-
     this.scene.add(this.turntable);
 
-    // Overhead studio softbox strips
-    const stripMat = new THREE.MeshBasicMaterial({ color: 0xe2f1ff });
-    for (let i = -2; i <= 2; i++) {
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.05, 0.18), stripMat);
-      strip.position.set(0, 4.9, i * 1.7);
-      this.scene.add(strip);
-    }
+    // Volumetric Spotlight Cones
+    const volMat = new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.045,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending
+    });
+    const volGeo = new THREE.ConeGeometry(3.2, 7.6, 24, 1, true);
+    this.volConeA = new THREE.Mesh(volGeo, volMat);
+    this.volConeA.position.set(3.2, 4.1, 2.2);
+    this.volConeA.rotation.z = 0.36;
+    this.scene.add(this.volConeA);
 
-    // Atmospheric floating dust/ember particles
-    const pCount = 120;
+    this.volConeB = new THREE.Mesh(volGeo, volMat);
+    this.volConeB.position.set(-3.2, 4.1, -2.2);
+    this.volConeB.rotation.z = -0.36;
+    this.scene.add(this.volConeB);
+
+    // Floating Atmospheric Garage Dust & Smoke Wisps
+    const pCount = 130;
     const pPos = new Float32Array(pCount * 3);
     for (let i = 0; i < pCount; i++) {
       pPos[i * 3] = (Math.random() - 0.5) * 18;
-      pPos[i * 3 + 1] = 0.3 + Math.random() * 4.5;
+      pPos[i * 3 + 1] = 0.2 + Math.random() * 5.0;
       pPos[i * 3 + 2] = (Math.random() - 0.5) * 18;
     }
     const pGeo = new THREE.BufferGeometry();
     pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
     this.particles = new THREE.Points(
       pGeo,
-      new THREE.PointsMaterial({ color: 0x38bdf8, size: 0.065, transparent: true, opacity: 0.65 })
+      new THREE.PointsMaterial({ color: 0x38bdf8, size: 0.06, transparent: true, opacity: 0.58 })
     );
     this.scene.add(this.particles);
 
-    // Moving Sweeping Spotlights + Dramatic Rim Lighting
-    this.scene.add(new THREE.HemisphereLight(0x93c5fd, 0x090d16, 0.85));
+    // Multi-Point Cinematic Garage Lighting
+    this.scene.add(new THREE.HemisphereLight(0x93c5fd, 0x070a12, 0.85));
 
-    this.spotA = new THREE.SpotLight(0xffffff, 110, 30, Math.PI / 4.5, 0.55, 1.35);
+    this.spotA = new THREE.SpotLight(0xffffff, 115, 32, Math.PI / 4.4, 0.55, 1.35);
     this.spotA.position.set(4.5, 7.8, 5.2);
     this.spotA.castShadow = this.qualityProfile.shadows;
-    this.spotA.shadow.mapSize.set(1024, 1024);
+    this.spotA.shadow.mapSize.set(this.qualityProfile.tier === 'high' ? 2048 : 1024, this.qualityProfile.tier === 'high' ? 2048 : 1024);
     this.spotA.shadow.bias = -0.0004;
     this.scene.add(this.spotA);
 
-    this.spotB = new THREE.SpotLight(0x00d4ff, 75, 26, Math.PI / 4.2, 0.6, 1.4);
-    this.spotB.position.set(-5.0, 5.5, -4.5);
+    this.spotB = new THREE.SpotLight(0x00d4ff, 80, 28, Math.PI / 4.2, 0.6, 1.4);
+    this.spotB.position.set(-5.0, 5.8, -4.5);
     this.scene.add(this.spotB);
 
-    this.rimRed = new THREE.PointLight(0xe11d48, 28, 18);
+    this.rimRed = new THREE.PointLight(0xe11d48, 30, 18);
     this.rimRed.position.set(4.8, 2.0, -3.5);
     this.scene.add(this.rimRed);
   }
@@ -164,7 +278,6 @@ export class ShowroomScene {
     this.mode = mode;
     this.autoRotate = mode !== 'garage';
     if (mode === 'menu') {
-      // Frame car cleanly on the right-center so left racing menu has clear visual breathing room
       this.targetPitch = 0.16;
       this.targetDistance = 5.1;
     } else if (mode === 'loading') {
@@ -211,9 +324,8 @@ export class ShowroomScene {
       },
       touchstart: e => {
         if (this.mode !== 'garage') return;
-        if (e.touches.length === 1) {
-          onDown(e.touches[0].clientX, e.touches[0].clientY);
-        } else if (e.touches.length === 2) {
+        if (e.touches.length === 1) onDown(e.touches[0].clientX, e.touches[0].clientY);
+        else if (e.touches.length === 2) {
           dragging = false;
           pinchStartDist = Math.hypot(
             e.touches[0].clientX - e.touches[1].clientX,
@@ -223,9 +335,8 @@ export class ShowroomScene {
       },
       touchmove: e => {
         if (this.mode !== 'garage') return;
-        if (e.touches.length === 1) {
-          onMove(e.touches[0].clientX, e.touches[0].clientY);
-        } else if (e.touches.length === 2) {
+        if (e.touches.length === 1) onMove(e.touches[0].clientX, e.touches[0].clientY);
+        else if (e.touches.length === 2) {
           const dist = Math.hypot(
             e.touches[0].clientX - e.touches[1].clientX,
             e.touches[0].clientY - e.touches[1].clientY
@@ -265,9 +376,9 @@ export class ShowroomScene {
       includeLightCones: true,
       enableHeadlightSpot: true
     });
-    this.carInstance.root.position.y = 0.14;
+    this.carInstance.root.position.y = 0.12;
     this.carInstance.setHeadlights(false);
-    this.carInstance.setNitro(true, 0.45);
+    this.carInstance.setNitro(true, 0.42);
     this.turntable.add(this.carInstance.root);
 
     setTimeout(() => {
@@ -307,7 +418,6 @@ export class ShowroomScene {
         this.targetYaw += dt * (this.mode === 'loading' ? 0.42 : 0.26);
       }
 
-      // Sweep spotlights smoothly across car bodywork
       this.spotA.position.x = Math.sin(t * 0.7) * 5.8;
       this.spotB.position.x = Math.cos(t * 0.55) * 5.4;
       this.particles.rotation.y += dt * 0.05;
@@ -317,7 +427,7 @@ export class ShowroomScene {
       this.distance = THREE.MathUtils.lerp(this.distance, this.targetDistance, Math.min(1, dt * 7));
 
       if (this.carInstance) {
-        this.carInstance.setNitro(true, this.mode === 'menu' ? 0.45 : 0.60);
+        this.carInstance.setNitro(true, this.mode === 'menu' ? 0.45 : 0.58);
       }
 
       const cx = Math.sin(this.yaw) * Math.cos(this.pitch) * this.distance;
@@ -325,7 +435,6 @@ export class ShowroomScene {
       const cz = Math.cos(this.yaw) * Math.cos(this.pitch) * this.distance;
       this.camera.position.set(cx, cy, cz);
 
-      // In Main Menu mode on desktop, offset lookAt slightly left so the car frames nicely to the right of the menu rail
       const lookX = (this.mode === 'menu' && window.innerWidth > 900) ? -0.95 : 0;
       this.camera.lookAt(lookX, 0.62, 0);
 

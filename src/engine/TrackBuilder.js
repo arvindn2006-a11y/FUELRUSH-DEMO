@@ -61,7 +61,30 @@ function createRoadTexture(baseHex, laneColor, dashed = true, wet = false) {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = 8;
-  return tex;
+
+  // Wet puddle roughnessMap for rainy / night wet-road reflections
+  const rCanvas = document.createElement('canvas');
+  rCanvas.width = 128;
+  rCanvas.height = 256;
+  const rctx = rCanvas.getContext('2d');
+  rctx.fillStyle = wet ? '#555555' : '#cccccc';
+  rctx.fillRect(0, 0, 128, 256);
+  if (wet) {
+    for (let i = 0; i < 14; i++) {
+      const gx = Math.random() * 128;
+      const gy = Math.random() * 256;
+      const rad = 14 + Math.random() * 28;
+      const grad = rctx.createRadialGradient(gx, gy, 2, gx, gy, rad);
+      grad.addColorStop(0, '#101010');
+      grad.addColorStop(1, 'rgba(85,85,85,0)');
+      rctx.fillStyle = grad;
+      rctx.beginPath(); rctx.arc(gx, gy, rad, 0, Math.PI * 2); rctx.fill();
+    }
+  }
+  const roughnessMap = new THREE.CanvasTexture(rCanvas);
+  roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
+
+  return { tex, roughnessMap };
 }
 
 function createBuildingWindowTexture(accentHex = '#00f0ff', night = true) {
@@ -279,11 +302,12 @@ export class TrackBuilder {
     roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     roadGeo.setIndex(indices);
 
-    const tex = createRoadTexture(colorHex, laneColor, dashed, this.env.rain);
+    const { tex, roughnessMap } = createRoadTexture(colorHex, laneColor, dashed, this.env.rain || this.env.night);
     const roadMat = new THREE.MeshStandardMaterial({
       map: tex,
-      roughness: this.env.rain ? 0.14 : 0.68,
-      metalness: this.env.rain ? 0.55 : 0.14
+      roughnessMap,
+      roughness: this.env.rain ? 0.25 : (this.env.night ? 0.42 : 0.72),
+      metalness: this.env.rain ? 0.58 : (this.env.night ? 0.32 : 0.14)
     });
 
     const roadMesh = new THREE.Mesh(roadGeo, roadMat);
@@ -704,18 +728,22 @@ export class TrackBuilder {
         const xPos = c.x + side * (sideMargin + extraDist + this.rand() * 14);
 
         if (propsType === 'neon_city' || propsType === 'rainy_city' || propsType === 'night_circuit') {
-          const h = 22 + this.rand() * 44;
+          const h = 24 + this.rand() * 46;
           const w = 10 + this.rand() * 11;
+          const lobby = new THREE.Mesh(new THREE.BoxGeometry(w * 1.08, 4.5, w * 1.08), darkMetal);
+          lobby.position.set(xPos, c.y + 0.2, c.z);
           const bldg = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), bldgMat);
-          bldg.position.set(xPos, c.y + h * 0.5 - 2, c.z);
-          const crown = new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, 4.5, w * 0.72), darkMetal);
-          crown.position.set(xPos, c.y + h + 0.25, c.z);
+          bldg.position.set(xPos, c.y + h * 0.5 - 1, c.z);
+          const crown = new THREE.Mesh(new THREE.BoxGeometry(w * 0.68, 5.2, w * 0.68), darkMetal);
+          crown.position.set(xPos, c.y + h + 1.2, c.z);
+          const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.22, 6.5, 6), darkMetal);
+          spire.position.set(xPos, c.y + h + 6.5, c.z);
           const neonStrip = new THREE.Mesh(
-            new THREE.BoxGeometry(w + 0.25, 0.55, w + 0.25),
+            new THREE.BoxGeometry(w + 0.28, 0.58, w + 0.28),
             neonMats[Math.floor(this.rand() * neonMats.length)]
           );
-          neonStrip.position.set(xPos, c.y + h * 0.82, c.z);
-          this.group.add(bldg, crown, neonStrip);
+          neonStrip.position.set(xPos, c.y + h * 0.84, c.z);
+          this.group.add(lobby, bldg, crown, spire, neonStrip);
         } else if (propsType === 'desert_highway') {
           const h = 12 + this.rand() * 26;
           const mesa = new THREE.Mesh(

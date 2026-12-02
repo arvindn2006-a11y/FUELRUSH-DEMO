@@ -66,6 +66,8 @@ export class AudioEngine {
     };
 
     this.engineNodes = null;
+    this.samplePacks = new Map(); // profileName -> { idle, low, mid, high, shift, crackle, blowoff } AudioBuffers
+    this.activeSampleNodes = null;
     this.noiseBuffer = null;
     this.waveCache = new Map();
     this.musicTimer = null;
@@ -73,6 +75,23 @@ export class AudioEngine {
     this.musicPlaying = false;
     this.lastThrottle = false;
     this.crackleCooldown = 0;
+  }
+
+  /**
+   * Loads recorded WAV/MP3/OGG engine audio stems for RPM-based crossfading.
+   * urls: { idle, low, mid, high, shift?, crackle?, blowoff? }
+   */
+  async loadEngineSamplePack(profileName, urls) {
+    if (!this.ensureContext()) return;
+    const decoded = {};
+    for (const [key, url] of Object.entries(urls)) {
+      if (!url) continue;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`Failed to fetch audio stem ${url}`);
+      const ab = await res.arrayBuffer();
+      decoded[key] = await this.ctx.decodeAudioData(ab);
+    }
+    this.samplePacks.set(profileName, decoded);
   }
 
   applySettings(settings) {
