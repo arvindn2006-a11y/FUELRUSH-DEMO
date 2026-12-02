@@ -9,34 +9,34 @@
  */
 const ENGINE_PROFILES = {
   muscle_v8: {
-    baseFreq: 32, maxFreq: 145,
+    baseFreq: 32, maxFreq: 145, pitchScale: 0.78, useAlt: false,
     harmonics: [0, 1.0, 0.85, 0.42, 0.65, 0.25, 0.45, 0.18, 0.22],
-    exhaustHz: 240, intakeHz: 680, drive: 26, lopeHz: 8.5, turbo: 0.08, ev: 0.0, crackle: 0.9
+    exhaustHz: 260, intakeHz: 680, drive: 26, lopeHz: 8.5, turbo: 0.08, ev: 0.0, crackle: 0.9
   },
   twin_turbo_v8: {
-    baseFreq: 40, maxFreq: 195,
+    baseFreq: 40, maxFreq: 195, pitchScale: 0.94, useAlt: false,
     harmonics: [0, 0.9, 1.0, 0.55, 0.72, 0.35, 0.48, 0.28, 0.16],
-    exhaustHz: 310, intakeHz: 1050, drive: 20, lopeHz: 6.5, turbo: 0.92, ev: 0.0, crackle: 0.75
+    exhaustHz: 330, intakeHz: 1050, drive: 20, lopeHz: 6.5, turbo: 0.92, ev: 0.0, crackle: 0.75
   },
   flat6_rasp: {
-    baseFreq: 46, maxFreq: 225,
+    baseFreq: 46, maxFreq: 225, pitchScale: 1.04, useAlt: true,
     harmonics: [0, 0.7, 0.6, 1.0, 0.45, 0.55, 0.78, 0.32, 0.42],
-    exhaustHz: 360, intakeHz: 1350, drive: 18, lopeHz: 5.0, turbo: 0.35, ev: 0.0, crackle: 0.8
+    exhaustHz: 380, intakeHz: 1350, drive: 18, lopeHz: 5.0, turbo: 0.35, ev: 0.0, crackle: 0.8
   },
   v10_screamer: {
-    baseFreq: 52, maxFreq: 278,
+    baseFreq: 52, maxFreq: 278, pitchScale: 1.18, useAlt: true,
     harmonics: [0, 0.6, 0.8, 0.5, 0.4, 1.0, 0.5, 0.35, 0.65],
-    exhaustHz: 420, intakeHz: 1650, drive: 15, lopeHz: 4.0, turbo: 0.15, ev: 0.0, crackle: 0.65
+    exhaustHz: 440, intakeHz: 1650, drive: 15, lopeHz: 4.0, turbo: 0.15, ev: 0.0, crackle: 0.65
   },
   v12_hyper: {
-    baseFreq: 58, maxFreq: 310,
+    baseFreq: 58, maxFreq: 310, pitchScale: 1.28, useAlt: false,
     harmonics: [0, 0.7, 0.9, 0.65, 0.55, 0.7, 1.0, 0.45, 0.55],
-    exhaustHz: 480, intakeHz: 1900, drive: 14, lopeHz: 3.5, turbo: 0.48, ev: 0.0, crackle: 0.85
+    exhaustHz: 500, intakeHz: 1900, drive: 14, lopeHz: 3.5, turbo: 0.48, ev: 0.0, crackle: 0.85
   },
   hybrid_hyper: {
-    baseFreq: 48, maxFreq: 255,
+    baseFreq: 48, maxFreq: 255, pitchScale: 1.12, useAlt: true,
     harmonics: [0, 0.85, 0.95, 0.5, 0.65, 0.45, 0.55, 0.3, 0.2],
-    exhaustHz: 340, intakeHz: 1400, drive: 14, lopeHz: 4.0, turbo: 0.65, ev: 0.95, crackle: 0.45
+    exhaustHz: 360, intakeHz: 1400, drive: 14, lopeHz: 4.0, turbo: 0.65, ev: 0.95, crackle: 0.45
   }
 };
 
@@ -77,10 +77,34 @@ export class AudioEngine {
     this.crackleCooldown = 0;
   }
 
-  /**
-   * Loads recorded WAV/MP3/OGG engine audio stems for RPM-based crossfading.
-   * urls: { idle, low, mid, high, shift?, crackle?, blowoff? }
-   */
+  async preloadRecordedAudio(onProgress) {
+    if (!this.ensureContext()) return;
+    if (this.samplePacks.has('core_recorded')) return;
+
+    const urls = {
+      rpm0: './audio/engine_rpm_0.wav',
+      rpm1: './audio/engine_rpm_1.wav',
+      rpm2: './audio/engine_rpm_2.wav',
+      rpm3: './audio/engine_rpm_3.wav',
+      rpm4: './audio/engine_rpm_4.wav',
+      rpm5: './audio/engine_rpm_5.wav',
+      start: './audio/engine_start.mp3'
+    };
+
+    const entries = Object.entries(urls);
+    const decoded = {};
+    let done = 0;
+    for (const [key, url] of entries) {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`Missing recorded engine audio: ${url}`);
+      const ab = await res.arrayBuffer();
+      decoded[key] = await this.ctx.decodeAudioData(ab);
+      done += 1;
+      onProgress?.(done / entries.length, url.split('/').pop());
+    }
+    this.samplePacks.set('core_recorded', decoded);
+  }
+
   async loadEngineSamplePack(profileName, urls) {
     if (!this.ensureContext()) return;
     const decoded = {};
@@ -298,8 +322,60 @@ export class AudioEngine {
 
     [intakeOscA, intakeOscB, exhaustOsc, subPulseOsc, lopeOsc, turboOsc, exhaustNoise, tyreNoise, nitroNoise, windNoise].forEach(n => n.start(now));
 
+    const pack = this.samplePacks.get('core_recorded');
+    let sampleLoops = null;
+    if (pack) {
+      const exhaustLowpass = this.ctx.createBiquadFilter();
+      exhaustLowpass.type = 'lowpass';
+      exhaustLowpass.frequency.value = prof.exhaustHz;
+      exhaustLowpass.Q.value = 1.8;
+      exhaustLowpass.connect(this.exhaustMasterGain);
+
+      const intakeHighShelf = this.ctx.createBiquadFilter();
+      intakeHighShelf.type = 'bandpass';
+      intakeHighShelf.frequency.value = prof.intakeHz;
+      intakeHighShelf.Q.value = 0.85;
+      intakeHighShelf.connect(this.engineMasterGain);
+
+      const bands = [pack.rpm0, pack.rpm1, pack.rpm2, pack.rpm3, pack.rpm4, pack.rpm5];
+      sampleLoops = bands.map((buf, idx) => {
+        const src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        src.playbackRate.value = prof.pitchScale;
+        const g = this.ctx.createGain();
+        g.gain.value = idx === 0 ? 0.8 : 0.0001;
+        src.connect(g);
+        g.connect(exhaustLowpass);
+        g.connect(intakeHighShelf);
+        src.start(now);
+        return { src, gain: g };
+      });
+
+      if (prof.useAlt && pack.alt) {
+        const altSrc = this.ctx.createBufferSource();
+        altSrc.buffer = pack.alt;
+        altSrc.loop = true;
+        altSrc.playbackRate.value = prof.pitchScale * 0.92;
+        const altGain = this.ctx.createGain();
+        altGain.gain.value = 0.18;
+        altSrc.connect(altGain);
+        altGain.connect(intakeHighShelf);
+        altSrc.start(now);
+        sampleLoops.push({ src: altSrc, gain: altGain, isAlt: true });
+      }
+
+      // Mute procedural oscillators when real recorded RPM loops are active
+      intakeGain.gain.setValueAtTime(0, now);
+      exhaustGain.gain.setValueAtTime(0, now);
+      this.activeSampleNodes = { sampleLoops, exhaustLowpass, intakeHighShelf };
+    } else {
+      this.activeSampleNodes = null;
+    }
+
     this.engineNodes = {
       prof,
+      hasRecordedLoops: !!sampleLoops,
       intakeOscA, intakeOscB, intakeFilter, intakeGain,
       exhaustOsc, subPulseOsc, exhaustFilter, exhaustGain, lopeOsc, lopeGain,
       exhaustNoise, exNoiseFilt, exNoiseGain,
@@ -319,22 +395,43 @@ export class AudioEngine {
     const rpmNorm = Math.max(0, Math.min(1, (rpm - 1000) / 8000));
     const freq = p.baseFreq + rpmNorm * (p.maxFreq - p.baseFreq) * (nitro ? 1.15 : 1.0);
 
-    // Smooth RPM frequency tracking
-    n.intakeOscA.frequency.setTargetAtTime(freq * 2.0, now, 0.045);
-    n.intakeOscB.frequency.setTargetAtTime(freq * 2.01, now, 0.045);
-    n.intakeFilter.frequency.setTargetAtTime(p.intakeHz * (0.55 + rpmNorm * 1.45), now, 0.05);
-    n.intakeGain.gain.setTargetAtTime(0.16 + (throttle ? 0.34 : 0.06) + rpmNorm * 0.20, now, 0.05);
+    // 1. Real Recorded RPM Sample Crossfading (6 bands: 0..5)
+    if (n.hasRecordedLoops && this.activeSampleNodes) {
+      const { sampleLoops, exhaustLowpass, intakeHighShelf } = this.activeSampleNodes;
+      const bandPos = rpmNorm * 5; // 0.0 .. 5.0
+      const masterBoost = (0.55 + (throttle ? 0.35 : 0.0) + (nitro ? 0.2 : 0));
 
-    // Deep exhaust resonance
-    n.exhaustOsc.frequency.setTargetAtTime(freq, now, 0.04);
-    n.subPulseOsc.frequency.setTargetAtTime(freq * 0.5, now, 0.04);
-    n.exhaustFilter.frequency.setTargetAtTime(
-      p.exhaustHz * (0.65 + rpmNorm * 1.65 + (throttle ? 0.45 : 0) + (nitro ? 0.4 : 0)),
-      now,
-      0.045
-    );
-    n.exhaustGain.gain.setTargetAtTime(0.32 + (throttle ? 0.36 : 0.08) + rpmNorm * 0.22, now, 0.045);
-    n.lopeGain.gain.setTargetAtTime((1 - rpmNorm) * 0.09, now, 0.08);
+      for (let i = 0; i < 6; i++) {
+        const dist = Math.abs(bandPos - i);
+        const weight = Math.max(0, 1 - dist);
+        const targetGain = weight * masterBoost;
+        const rate = p.pitchScale * (0.90 + (bandPos - i) * 0.14) * (nitro ? 1.08 : 1.0);
+        sampleLoops[i].gain.gain.setTargetAtTime(targetGain, now, 0.045);
+        sampleLoops[i].src.playbackRate.setTargetAtTime(Math.max(0.5, Math.min(2.0, rate)), now, 0.045);
+      }
+      if (sampleLoops[6]?.isAlt) {
+        sampleLoops[6].gain.gain.setTargetAtTime(0.14 + rpmNorm * 0.28, now, 0.05);
+        sampleLoops[6].src.playbackRate.setTargetAtTime(p.pitchScale * (0.85 + rpmNorm * 0.35), now, 0.05);
+      }
+      exhaustLowpass.frequency.setTargetAtTime(p.exhaustHz * (0.75 + rpmNorm * 1.4), now, 0.05);
+      intakeHighShelf.frequency.setTargetAtTime(p.intakeHz * (0.65 + rpmNorm * 1.1), now, 0.05);
+    } else {
+      // Fallback procedural frequency tracking
+      n.intakeOscA.frequency.setTargetAtTime(freq * 2.0, now, 0.045);
+      n.intakeOscB.frequency.setTargetAtTime(freq * 2.01, now, 0.045);
+      n.intakeFilter.frequency.setTargetAtTime(p.intakeHz * (0.55 + rpmNorm * 1.45), now, 0.05);
+      n.intakeGain.gain.setTargetAtTime(0.16 + (throttle ? 0.34 : 0.06) + rpmNorm * 0.20, now, 0.05);
+
+      n.exhaustOsc.frequency.setTargetAtTime(freq, now, 0.04);
+      n.subPulseOsc.frequency.setTargetAtTime(freq * 0.5, now, 0.04);
+      n.exhaustFilter.frequency.setTargetAtTime(
+        p.exhaustHz * (0.65 + rpmNorm * 1.65 + (throttle ? 0.45 : 0) + (nitro ? 0.4 : 0)),
+        now,
+        0.045
+      );
+      n.exhaustGain.gain.setTargetAtTime(0.32 + (throttle ? 0.36 : 0.08) + rpmNorm * 0.22, now, 0.045);
+      n.lopeGain.gain.setTargetAtTime((1 - rpmNorm) * 0.09, now, 0.08);
+    }
 
     // Exhaust airflow breath
     n.exNoiseFilt.frequency.setTargetAtTime(240 + rpmNorm * 950 + (nitro ? 600 : 0), now, 0.05);
@@ -409,6 +506,12 @@ export class AudioEngine {
   }
 
   stopEngine() {
+    if (this.activeSampleNodes) {
+      for (const item of this.activeSampleNodes.sampleLoops) {
+        try { item.src.stop(); } catch { /* noop */ }
+      }
+      this.activeSampleNodes = null;
+    }
     if (!this.engineNodes) return;
     const n = this.engineNodes;
     [
@@ -524,6 +627,17 @@ export class AudioEngine {
   playIntroRev() {
     if (!this.ctx || !this.unlocked) return;
     const now = this.ctx.currentTime;
+    const pack = this.samplePacks.get('core_recorded');
+    if (pack?.start) {
+      const startSrc = this.ctx.createBufferSource();
+      startSrc.buffer = pack.start;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.85, now);
+      startSrc.connect(g);
+      g.connect(this.exhaustMasterGain);
+      startSrc.start(now);
+      return;
+    }
     const prof = ENGINE_PROFILES.v12_hyper;
     const wave = this.getEngineWave('v12_hyper', prof);
 

@@ -110,16 +110,19 @@ class GameApp {
     };
 
     try {
-      setProgress(2, 'Booting 3D Wet-Night Garage...');
+      setProgress(5, 'Verifying WebGL pipeline...');
       if (!window.WebGLRenderingContext) {
         throw new Error('WebGL is not supported by this browser.');
       }
 
-      audioEngine.ensureContext();
+      setProgress(8, 'Loading CC0 recorded engine & ignition audio...');
+      await audioEngine.preloadRecordedAudio((ratio, file) => {
+        setProgress(8 + ratio * 14, `Decoding audio: ${file}...`);
+      });
 
       await assetManager.preloadEssential(
         storage.data.selectedCarId,
-        ({ pct, currentLabel }) => setProgress(pct, currentLabel),
+        ({ pct, currentLabel }) => setProgress(22 + pct * 0.78, currentLabel),
         () => {
           // The instant CarConcept.glb finishes loading, drop the actual 3D supercar onto the loading turntable!
           this.showroom?.showCar(heroCar).catch(() => {});

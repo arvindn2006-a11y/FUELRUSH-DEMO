@@ -115,15 +115,31 @@ export class CarFactory {
             obj.material = obj.material.clone();
             const mn = obj.material.name || '';
             if (mn === 'Paint 1 Carmine' || mn === 'Paint 2 Carmine') {
-              obj.material.metalness = Math.max(obj.material.metalness ?? 0.65, 0.72);
-              obj.material.roughness = Math.min(obj.material.roughness ?? 0.2, 0.18);
+              obj.material.metalness = 0.82;
+              obj.material.roughness = 0.14;
+              obj.material.envMapIntensity = 1.45;
               if ('clearcoat' in obj.material) {
                 obj.material.clearcoat = 1.0;
-                obj.material.clearcoatRoughness = 0.06;
+                obj.material.clearcoatRoughness = 0.05;
               }
               paintMaterials.push(obj.material);
               if (!primaryPaintMat) primaryPaintMat = obj.material;
+            } else if (mn === 'Glass') {
+              obj.material.metalness = 0.2;
+              obj.material.roughness = 0.04;
+              obj.material.envMapIntensity = 1.6;
+            } else if (mn === 'Disc') {
+              obj.material.metalness = 0.92;
+              obj.material.roughness = 0.24;
+            } else if (mn === 'Rim1' || mn === 'Rim2' || mn === 'Chrome') {
+              obj.material.metalness = 0.94;
+              obj.material.roughness = 0.14;
+            } else if (mn === 'Tire' || mn === 'Tireside' || mn === 'Tiretread') {
+              obj.material.metalness = 0.05;
+              obj.material.roughness = 0.85;
             } else if (mn === 'Brake') {
+              obj.material.metalness = 0.6;
+              obj.material.roughness = 0.25;
               caliperMaterials.push(obj.material);
             } else if (mn === 'Headlight') {
               obj.material.emissive = new THREE.Color(0xe0f2fe);
