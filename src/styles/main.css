@@ -500,6 +500,21 @@ html, body {
   color: #fff;
 }
 
+.aaa-btn-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.aaa-btn.mini {
+  justify-content: center;
+  padding: 7px 10px;
+}
+
+.aaa-btn.mini .btn-txt {
+  font-size: 0.78rem;
+}
+
 .btn-txt {
   display: flex;
   flex-direction: column;

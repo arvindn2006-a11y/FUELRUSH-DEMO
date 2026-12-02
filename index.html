@@ -132,6 +132,14 @@
                 <span class="btn-idx">06</span>
                 <span class="btn-txt">SETTINGS<small>Engine/Exhaust Mix &bull; Graphics Tier</small></span>
               </button>
+              <div class="aaa-btn-pair">
+                <button id="btn-open-howto" class="aaa-btn mini">
+                  <span class="btn-txt">HOW TO PLAY</span>
+                </button>
+                <button id="btn-open-credits" class="aaa-btn mini">
+                  <span class="btn-txt">CREDITS</span>
+                </button>
+              </div>
             </nav>
 
             <div class="menu-footer-row">
@@ -402,6 +410,50 @@
         <div id="achievements-list" class="ach-list"></div>
         <div class="modal-actions">
           <button id="btn-close-ach" class="btn-primary">CLOSE</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modal-howto" class="modal hidden">
+      <div class="modal-card wide">
+        <div class="result-kicker win">ARVIND ORIGINALS BRIEFING</div>
+        <h2>HOW TO PLAY &mdash; FUEL ROUTING</h2>
+        <div class="result-grid" style="text-align:left;">
+          <div class="r-stat">
+            <small>CORE FUEL ROUTING</small>
+            <div style="font-size:0.9rem;color:#cbd5e1;margin-top:4px;">Your tank drains continuously. Stay on the safe main road or dive into narrow <strong>green-gated side routes</strong> packed with fuel drums &amp; full-tank Fuel Stations!</div>
+          </div>
+          <div class="r-stat">
+            <small>DRIFT &amp; NITRO</small>
+            <div style="font-size:0.9rem;color:#cbd5e1;margin-top:4px;">Hold <strong>SHIFT</strong> (or <strong>DRIFT</strong>) around corners to build drift multipliers &amp; recharge Nitro. Fire <strong>SPACE</strong> / <strong>NITRO</strong> for extreme speed!</div>
+          </div>
+        </div>
+        <div class="controls-legend">
+          <strong>DESKTOP:</strong> W/Up = Gas &bull; S/Down = Brake &bull; A/D or Arrows = Steer &bull; SPACE = Nitro &bull; SHIFT = Drift &bull; C = Camera &bull; ESC = Pause<br/>
+          <strong>MOBILE:</strong> Multi-touch steering, pedals, DRIFT &amp; NITRO buttons (Landscape recommended while racing).
+        </div>
+        <div class="modal-actions">
+          <button id="btn-close-howto" class="btn-primary">GOT IT</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modal-credits" class="modal hidden">
+      <div class="modal-card wide">
+        <div class="result-kicker win">PRODUCTION STUDIO</div>
+        <h2>ARVIND ORIGINALS</h2>
+        <p style="color:#cbd5e1;line-height:1.5;">
+          <strong>FUEL RUSH: EXTREME ROUTES</strong> &mdash; <em>NO FUEL. NO LIMITS. ONLY SPEED.</em><br/>
+          Built with Three.js, WebGL, Web Audio API &amp; Vite.
+        </p>
+        <div class="controls-legend" style="text-align:left;">
+          <strong>3D Concept Supercar Attribution (CC BY 4.0):</strong><br/>
+          &bull; Original Model: <em>Free Concept Car 004 (CC0)</em> by Unity Fan<br/>
+          &bull; glTF/GLB Conversion: Darmstadt Graphics Group GmbH &amp; Eric Chadwick (Khronos glTF Sample Assets)<br/>
+          &bull; Additional Supercars, Tracks, Physics &amp; Engine Audio: ARVIND ORIGINALS
+        </div>
+        <div class="modal-actions">
+          <button id="btn-close-credits" class="btn-primary">CLOSE</button>
         </div>
       </div>
     </div>

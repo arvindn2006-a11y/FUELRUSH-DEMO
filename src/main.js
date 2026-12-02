@@ -26,7 +26,9 @@ class GameApp {
       win: document.getElementById('modal-win'),
       lose: document.getElementById('modal-lose'),
       settings: document.getElementById('modal-settings'),
-      achievements: document.getElementById('modal-achievements')
+      achievements: document.getElementById('modal-achievements'),
+      howto: document.getElementById('modal-howto'),
+      credits: document.getElementById('modal-credits')
     };
 
     this.activeZoneId = 1;
@@ -696,6 +698,22 @@ class GameApp {
     document.getElementById('btn-open-collection').onclick = () => { unlockClick(); this.openCollection(); };
     document.getElementById('btn-open-levels').onclick = () => { unlockClick(); this.openLevels(); };
     document.getElementById('btn-open-settings').onclick = () => { unlockClick(); this.openSettings(); };
+    document.getElementById('btn-open-howto').onclick = () => {
+      unlockClick();
+      this.modals.howto.classList.remove('hidden');
+    };
+    document.getElementById('btn-open-credits').onclick = () => {
+      unlockClick();
+      this.modals.credits.classList.remove('hidden');
+    };
+    document.getElementById('btn-close-howto').onclick = () => {
+      unlockClick();
+      this.modals.howto.classList.add('hidden');
+    };
+    document.getElementById('btn-close-credits').onclick = () => {
+      unlockClick();
+      this.modals.credits.classList.add('hidden');
+    };
     document.getElementById('btn-replay-intro').onclick = () => { unlockClick(); this.startIntro(); };
 
     document.getElementById('btn-levels-back').onclick = () => { unlockClick(); this.enterMainMenu(); };
