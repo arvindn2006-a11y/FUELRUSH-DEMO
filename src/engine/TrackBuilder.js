@@ -193,6 +193,7 @@ export class TrackBuilder {
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
+      fog: false,
       uniforms: {
         topColor: { value: new THREE.Color(this.env.skyTop) },
         bottomColor: { value: new THREE.Color(this.env.skyHorizon) }

@@ -6,7 +6,7 @@ import { qualityManager } from './engine/QualityManager.js';
 import { audioEngine } from './engine/AudioEngine.js';
 import { assetManager } from './engine/AssetManager.js';
 import { IntroCinematic } from './engine/IntroCinematic.js';
-import { GarageScene } from './engine/GarageScene.js';
+import { ShowroomScene } from './engine/ShowroomScene.js';
 import { RaceController } from './engine/RaceController.js';
 
 class GameApp {
@@ -16,6 +16,7 @@ class GameApp {
       intro: document.getElementById('screen-intro'),
       menu: document.getElementById('screen-menu'),
       levels: document.getElementById('screen-levels'),
+      collection: document.getElementById('screen-collection'),
       garage: document.getElementById('screen-garage'),
       race: document.getElementById('screen-race')
     };
@@ -30,8 +31,9 @@ class GameApp {
 
     this.activeZoneId = 1;
     this.garageCategory = 'All';
+    this.collectionCategory = 'All';
     this.garagePreviewCarId = storage.data.selectedCarId;
-    this.garageScene = null;
+    this.showroom = null;
     this.introCinematic = null;
     this.raceController = null;
     this.currentLevelId = 1;
@@ -39,6 +41,7 @@ class GameApp {
 
     this.detectTouchDevice();
     this.syncAudioAndQuality();
+    this.initSharedShowroom();
     this.bindUI();
     this.bindKeyboard();
     this.runRealLoadingSequence();
@@ -54,12 +57,23 @@ class GameApp {
     qualityManager.setSetting(storage.data.settings.quality);
   }
 
+  initSharedShowroom() {
+    const canvas = document.getElementById('showroom-canvas');
+    this.showroom = new ShowroomScene(canvas, qualityManager.getProfile());
+    this.showroom.setMode('loading');
+    this.showroom.start();
+  }
+
   showScreen(name) {
     Object.entries(this.screens).forEach(([key, el]) => {
       el.classList.toggle('active', key === name);
     });
-    if (name !== 'garage' && this.garageScene) {
-      this.garageScene.stop();
+
+    if (name === 'loading' || name === 'menu' || name === 'garage') {
+      this.showroom?.setMode(name);
+      this.showroom?.start();
+    } else {
+      this.showroom?.stop();
     }
   }
 
@@ -67,10 +81,6 @@ class GameApp {
     Object.values(this.modals).forEach(m => m.classList.add('hidden'));
   }
 
-  /**
-   * Real GLB Asset Loading Pipeline:
-   * Loads actual .glb supercar & traffic models with real progress and recoverable retry on failure.
-   */
   async runRealLoadingSequence() {
     const bar = document.getElementById('loading-bar');
     const pctEl = document.getElementById('loading-pct');
@@ -78,13 +88,16 @@ class GameApp {
     const tipEl = document.getElementById('loading-tip');
     const errBox = document.getElementById('loading-error');
     const errMsg = document.getElementById('loading-error-msg');
+    const carInfoEl = document.getElementById('loading-car-info');
 
     errBox.classList.add('hidden');
+    const heroCar = CARS[CARS.length - 1];
+    carInfoEl.textContent = `${heroCar.name} • ${heroCar.category} (${heroCar.stats.topSpeed} km/h)`;
 
     const tips = [
-      'TIP: Risky side routes contain high-value fuel drums & full-tank stations!',
+      'TIP: Risky side routes carry high-value fuel drums & full-tank stations!',
       'TIP: Hold SHIFT (or DRIFT) in sharp turns to build drift multipliers & recharge Nitro!',
-      'TIP: Watch for glowing green route gates — steer early to catch the fork!'
+      'TIP: Press C or tap CAM while racing to switch between Chase, Close & Hood cameras!'
     ];
     tipEl.textContent = tips[Math.floor(Math.random() * tips.length)];
 
@@ -95,27 +108,30 @@ class GameApp {
     };
 
     try {
-      setProgress(5, 'Verifying WebGL pipeline...');
+      setProgress(2, 'Booting 3D Wet-Night Garage...');
       if (!window.WebGLRenderingContext) {
         throw new Error('WebGL is not supported by this browser.');
       }
 
-      setProgress(12, 'Initializing multi-layer Engine & Exhaust Audio...');
       audioEngine.ensureContext();
 
-      await assetManager.preloadEssential(storage.data.selectedCarId, ({ pct, currentLabel }) => {
-        const mappedPct = 15 + pct * 0.85;
-        setProgress(mappedPct, currentLabel);
-      });
+      await assetManager.preloadEssential(
+        storage.data.selectedCarId,
+        ({ pct, currentLabel }) => setProgress(pct, currentLabel),
+        () => {
+          // The instant CarConcept.glb finishes loading, drop the actual 3D supercar onto the loading turntable!
+          this.showroom?.showCar(heroCar).catch(() => {});
+        }
+      );
 
-      setProgress(100, 'All essential GLB assets ready!');
+      setProgress(100, 'All essential 3D assets ready!');
       assetManager.preloadRemainingGarageCars();
 
-      await new Promise(r => setTimeout(r, 220));
+      await new Promise(r => setTimeout(r, 320));
       if (!storage.hasSeenIntroThisSession()) {
         this.startIntro();
       } else {
-        this.enterMainMenu();
+        await this.enterMainMenu();
       }
     } catch (err) {
       statusEl.textContent = 'Asset Loading Failed';
@@ -153,11 +169,13 @@ class GameApp {
     this.introCinematic.start();
   }
 
-  enterMainMenu() {
+  async enterMainMenu() {
     this.closeAllModals();
     this.cleanupRace();
     this.showScreen('menu');
     this.refreshMenu();
+    const activeCar = storage.getSelectedCar();
+    await this.showroom?.showCar(activeCar).catch(() => {});
   }
 
   refreshMenu() {
@@ -238,19 +256,73 @@ class GameApp {
     });
   }
 
+  // ==================== CAR COLLECTION ====================
+  openCollection() {
+    this.showScreen('collection');
+    document.getElementById('collection-credits').textContent = `${storage.data.credits.toLocaleString()} CR`;
+    this.renderCollectionCategories();
+    this.renderCollectionGrid();
+  }
+
+  renderCollectionCategories() {
+    const wrap = document.getElementById('collection-categories');
+    wrap.innerHTML = '';
+    CAR_CATEGORIES.forEach(cat => {
+      const btn = document.createElement('button');
+      btn.className = `cat-pill ${this.collectionCategory === cat ? 'active' : ''}`;
+      btn.textContent = cat;
+      btn.onclick = () => {
+        audioEngine.playUiClick();
+        this.collectionCategory = cat;
+        this.renderCollectionCategories();
+        this.renderCollectionGrid();
+      };
+      wrap.appendChild(btn);
+    });
+  }
+
+  renderCollectionGrid() {
+    const grid = document.getElementById('collection-grid');
+    grid.innerHTML = '';
+    const filtered = this.collectionCategory === 'All'
+      ? CARS
+      : CARS.filter(c => c.category === this.collectionCategory);
+
+    filtered.forEach(car => {
+      const unlocked = storage.isCarUnlocked(car.id);
+      const active = storage.data.selectedCarId === car.id;
+      const card = document.createElement('div');
+      card.className = `level-card ${unlocked ? '' : 'locked'}`;
+      card.innerHTML = `
+        <div>
+          <div class="lvl-top">
+            <span class="lvl-num">${car.category.toUpperCase()}</span>
+            <span class="lvl-stars">${active ? 'ACTIVE' : (unlocked ? 'OWNED' : `LVL ${car.unlockLevel}`)}</span>
+          </div>
+          <div class="lvl-name">${car.name}</div>
+          <div class="lvl-sub">${car.tagline}</div>
+        </div>
+        <div class="lvl-meta">
+          <span>${car.stats.topSpeed} km/h</span>
+          <span>ACC ${car.stats.acceleration}</span>
+          <span>${unlocked ? 'READY' : `${car.price} CR`}</span>
+        </div>
+        <button class="btn-primary">INSPECT IN 3D GARAGE</button>
+      `;
+      card.querySelector('button').onclick = () => {
+        audioEngine.unlock();
+        audioEngine.playUiClick();
+        this.openGarage(car.id);
+      };
+      grid.appendChild(card);
+    });
+  }
+
   // ==================== 3D GARAGE ====================
-  openGarage() {
+  openGarage(initialCarId) {
     this.showScreen('garage');
     document.getElementById('garage-credits').textContent = `${storage.data.credits.toLocaleString()} CR`;
-    this.garagePreviewCarId = storage.data.selectedCarId;
-
-    if (!this.garageScene) {
-      this.garageScene = new GarageScene(
-        document.getElementById('garage-canvas'),
-        qualityManager.getProfile()
-      );
-    }
-    this.garageScene.start();
+    this.garagePreviewCarId = initialCarId || storage.data.selectedCarId;
     this.renderGarageCategories();
     this.renderGarageList();
     this.selectGaragePreview(this.garagePreviewCarId);
@@ -311,7 +383,7 @@ class GameApp {
     document.getElementById('g-car-tag').textContent = car.tagline;
 
     try {
-      await this.garageScene?.showCar(car);
+      await this.showroom?.showCar(car);
     } catch (err) {
       document.getElementById('g-car-tag').textContent = `Model load error: ${err.message}`;
     }
@@ -342,7 +414,7 @@ class GameApp {
       sw.onclick = () => {
         audioEngine.playUiClick();
         storage.setCarCustomization(car.id, { paintHex: p.hex });
-        this.garageScene?.updateCustomization(p.hex, undefined);
+        this.showroom?.updateCustomization(p.hex, undefined);
         this.selectGaragePreview(car.id);
       };
       paintWrap.appendChild(sw);
@@ -358,7 +430,7 @@ class GameApp {
       sw.onclick = () => {
         audioEngine.playUiClick();
         storage.setCarCustomization(car.id, { nitroPresetIndex: idx });
-        this.garageScene?.updateCustomization(undefined, idx);
+        this.showroom?.updateCustomization(undefined, idx);
         this.selectGaragePreview(car.id);
       };
       nitroWrap.appendChild(sw);
@@ -418,7 +490,6 @@ class GameApp {
     const levelConfig = LEVELS.find(l => l.id === levelId) || LEVELS[0];
     const carConfig = storage.getSelectedCar();
 
-    // Ensure selected car GLB is cached before entering race
     if (!assetManager.has(carConfig.modelUrl)) {
       await assetManager.loadGLB(carConfig.modelUrl);
     }
@@ -469,6 +540,13 @@ class GameApp {
     document.getElementById('hud-gear').textContent = t.gear;
     document.getElementById('hud-score').textContent = t.score.toLocaleString();
     document.getElementById('hud-fuel-count').textContent = t.fuelCollected;
+
+    // Update curved SVG RPM tachometer arc (285 total path dasharray)
+    const rpmNorm = Math.max(0, Math.min(1, (t.rpm - 1000) / 8000));
+    const rpmArc = document.getElementById('hud-rpm-arc');
+    if (rpmArc) {
+      rpmArc.style.strokeDashoffset = String(285 * (1 - rpmNorm));
+    }
 
     const remaining = Math.max(0, t.timeLimitSec - t.timeSec);
     const mins = Math.floor(remaining / 60);
@@ -554,7 +632,6 @@ class GameApp {
     this.modals.pause.classList.toggle('hidden', !nextPaused);
   }
 
-  // ==================== SETTINGS & ACHIEVEMENTS ====================
   openSettings() {
     const s = storage.data.settings;
     document.getElementById('set-master').value = s.masterVolume;
@@ -610,18 +687,19 @@ class GameApp {
       this.introCinematic?.finish();
     };
 
-    document.getElementById('btn-quick-race').onclick = () => {
+    document.getElementById('btn-play-now').onclick = () => {
       unlockClick();
       this.startRace(storage.data.unlockedLevel);
     };
-
-    document.getElementById('btn-open-levels').onclick = () => { unlockClick(); this.openLevels(); };
+    document.getElementById('btn-open-career').onclick = () => { unlockClick(); this.openAchievements(); };
     document.getElementById('btn-open-garage').onclick = () => { unlockClick(); this.openGarage(); };
-    document.getElementById('btn-open-achievements').onclick = () => { unlockClick(); this.openAchievements(); };
+    document.getElementById('btn-open-collection').onclick = () => { unlockClick(); this.openCollection(); };
+    document.getElementById('btn-open-levels').onclick = () => { unlockClick(); this.openLevels(); };
     document.getElementById('btn-open-settings').onclick = () => { unlockClick(); this.openSettings(); };
     document.getElementById('btn-replay-intro').onclick = () => { unlockClick(); this.startIntro(); };
 
     document.getElementById('btn-levels-back').onclick = () => { unlockClick(); this.enterMainMenu(); };
+    document.getElementById('btn-collection-back').onclick = () => { unlockClick(); this.enterMainMenu(); };
     document.getElementById('btn-garage-back').onclick = () => { unlockClick(); this.enterMainMenu(); };
 
     document.getElementById('btn-cam').onclick = () => {
@@ -702,8 +780,8 @@ class GameApp {
     });
 
     window.addEventListener('resize', () => {
+      this.showroom?.resize();
       this.introCinematic?.resize();
-      this.garageScene?.resize();
       this.raceController?.resize();
     });
   }

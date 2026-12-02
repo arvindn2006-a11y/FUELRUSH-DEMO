@@ -34,25 +34,25 @@ function smoothstep(e0, e1, x) {
 }
 
 function evalHalfWidth(u, halfW, d) {
-  const noseShape = Math.pow(smoothstep(0.0, 0.14, u), 0.55);
+  const noseShape = Math.pow(smoothstep(0.0, 0.16, u), 0.52);
   const baseNose = d.noseTaper + (1.0 - d.noseTaper) * noseShape;
-  const frontArch = Math.exp(-Math.pow((u - 0.21) / 0.10, 2)) * 0.055;
+  const frontArch = Math.exp(-Math.pow((u - 0.215) / 0.10, 2)) * 0.065;
   const waistDip = Math.exp(-Math.pow((u - 0.47) / 0.14, 2)) * (1.0 - d.waistPinch);
-  const rearArch = Math.exp(-Math.pow((u - 0.77) / 0.13, 2)) * (d.haunchFlare - 1.0);
-  const rearTaper = smoothstep(0.84, 1.0, u) * 0.10;
+  const rearArch = Math.exp(-Math.pow((u - 0.775) / 0.13, 2)) * (d.haunchFlare - 1.0);
+  const rearTaper = smoothstep(0.84, 1.0, u) * 0.11;
   return halfW * (baseNose + frontArch - waistDip + rearArch - rearTaper);
 }
 
 function evalBodyProfileY(u, H, d) {
-  const clearance = 0.14;
-  const noseRise = smoothstep(0.0, 0.05, u);
-  const bottomY = clearance + (1 - noseRise) * 0.06;
+  const clearance = 0.13;
+  const noseRise = smoothstep(0.0, 0.07, u);
+  const bottomY = clearance + (1 - noseRise) * 0.05;
 
-  const noseHeight = 0.30 + noseRise * 0.18;
-  const frontFenderPeak = Math.exp(-Math.pow((u - 0.20) / 0.11, 2)) * (H * 0.22 + d.fenderCrest);
+  const noseHeight = 0.28 + noseRise * 0.19;
+  const frontFenderPeak = Math.exp(-Math.pow((u - 0.205) / 0.11, 2)) * (H * 0.22 + d.fenderCrest);
   const midBelt = smoothstep(0.15, 0.60, u) * (H * 0.28);
-  const rearHaunchPeak = Math.exp(-Math.pow((u - 0.78) / 0.15, 2)) * (H * 0.20 + d.fenderCrest * 0.6);
-  const tailDrop = smoothstep(0.86, 1.0, u) * 0.08;
+  const rearHaunchPeak = Math.exp(-Math.pow((u - 0.78) / 0.15, 2)) * (H * 0.20 + d.fenderCrest * 0.65);
+  const tailDrop = smoothstep(0.86, 1.0, u) * 0.09;
 
   const shoulderY = noseHeight + frontFenderPeak + midBelt + rearHaunchPeak - tailDrop;
   const hoodDipMask = Math.exp(-Math.pow((u - 0.22) / 0.13, 2));
@@ -62,6 +62,10 @@ function evalBodyProfileY(u, H, d) {
   return { bottomY, shoulderY, centerCrownY };
 }
 
+/**
+ * Generates a C2-continuous Catmull-Rom cross-section lofted supercar body
+ * with zero C0 box-kinks, flared wheel arches, and deep Coke-bottle waist sculpting.
+ */
 function buildSculptedBodyGeometry(d) {
   const L = d.length;
   const halfL = L * 0.5;
@@ -73,8 +77,8 @@ function buildSculptedBodyGeometry(d) {
   const rearWheelZ = -halfL + 0.785 * L;
   const archR = wr + 0.095;
 
-  const nu = 46;
-  const ns = 20;
+  const nu = 52;
+  const ns = 28;
   const gridRight = [];
   const gridLeft = [];
 
@@ -89,48 +93,40 @@ function buildSculptedBodyGeometry(d) {
     for (const wz of [frontWheelZ, rearWheelZ]) {
       const dz = Math.abs(z - wz);
       if (dz < archR) {
-        const arcH = 0.34 + Math.sqrt(Math.max(0, archR * archR - dz * dz)) * 0.92;
+        const arcH = 0.32 + Math.sqrt(Math.max(0, archR * archR - dz * dz)) * 0.96;
         if (arcH > archCutY) archCutY = arcH;
-        archInset = Math.max(archInset, (1 - dz / archR) * 0.12);
+        archInset = Math.max(archInset, (1 - dz / archR) * 0.13);
       }
     }
 
     const intakeEnv = Math.exp(-Math.pow((u - 0.54) / 0.085, 2));
+    const lowerFlankY = Math.max(bottomY + 0.09, archCutY);
+
+    // Smooth Catmull-Rom control points around the right half cross-section
+    const ctrlPts = [
+      new THREE.Vector3(0, bottomY, z),
+      new THREE.Vector3(hw * 0.55 - archInset * 0.5, bottomY + 0.02, z),
+      new THREE.Vector3(hw * 0.90 - archInset, lowerFlankY, z),
+      new THREE.Vector3(hw * 0.97 - intakeEnv * 0.12 - archInset * 0.35, THREE.MathUtils.lerp(lowerFlankY, shoulderY, 0.52), z),
+      new THREE.Vector3(hw * 0.92 - intakeEnv * 0.06, shoulderY, z),
+      new THREE.Vector3(hw * 0.58, THREE.MathUtils.lerp(shoulderY, centerCrownY, 0.55) + d.fenderCrest * 0.22, z),
+      new THREE.Vector3(0, centerCrownY, z)
+    ];
+
+    const capShrink = (iu === 0 || iu === nu) ? 0.22 : (iu === 1 || iu === nu - 1 ? 0.65 : 1.0);
+    const sectionCurve = new THREE.CatmullRomCurve3(ctrlPts, false, 'centripetal', 0.5);
+    const sampled = sectionCurve.getPoints(ns);
+
     const rowR = [];
     const rowL = [];
-
     for (let is = 0; is <= ns; is++) {
-      const s = is / ns;
-      let x = 0;
-      let y = bottomY;
-
-      if (s < 0.28) {
-        const t = s / 0.28;
-        const rockerLift = archCutY > bottomY ? smoothstep(0.55, 1.0, t) * (archCutY - bottomY) : 0;
-        x = t * (hw * 0.94 - archInset);
-        y = bottomY + Math.pow(t, 2.2) * 0.08 + rockerLift;
-      } else if (s < 0.62) {
-        const t = (s - 0.28) / 0.34;
-        const startY = Math.max(bottomY + 0.08, archCutY);
-        const bulge = Math.sin(t * Math.PI) * 0.055;
-        const scoopCarve = intakeEnv * Math.sin(t * Math.PI) * 0.13;
-        x = hw * (0.94 + bulge) - archInset * (1 - t * 0.75) - scoopCarve;
-        y = THREE.MathUtils.lerp(startY, shoulderY, t);
-      } else {
-        const t = (s - 0.62) / 0.38;
-        const smoothT = smoothstep(0, 1, t);
-        x = hw * 0.94 * (1 - smoothT);
-        const crestBump = Math.sin(t * Math.PI) * (d.fenderCrest * 0.38);
-        y = THREE.MathUtils.lerp(shoulderY, centerCrownY, smoothT) + crestBump;
-      }
-
-      if (iu === 0 || iu === nu) {
-        x *= 0.25;
-        y = THREE.MathUtils.lerp(bottomY + 0.08, centerCrownY * 0.78, s);
-      }
-
-      rowR.push([x, y, z]);
-      rowL.push([-x, y, z]);
+      const pt = sampled[is];
+      const rx = pt.x * capShrink;
+      const ry = (iu === 0 || iu === nu)
+        ? THREE.MathUtils.lerp(bottomY + 0.09, centerCrownY * 0.72, is / ns)
+        : pt.y;
+      rowR.push([rx, ry, z]);
+      rowL.push([-rx, ry, z]);
     }
     gridRight.push(rowR);
     gridLeft.push(rowL);
@@ -139,13 +135,9 @@ function buildSculptedBodyGeometry(d) {
   const positions = [];
   const indices = [];
   const stride = ns + 1;
-  for (let iu = 0; iu <= nu; iu++) {
-    for (let is = 0; is <= ns; is++) positions.push(...gridRight[iu][is]);
-  }
+  for (let iu = 0; iu <= nu; iu++) for (let is = 0; is <= ns; is++) positions.push(...gridRight[iu][is]);
   const leftOffset = (nu + 1) * stride;
-  for (let iu = 0; iu <= nu; iu++) {
-    for (let is = 0; is <= ns; is++) positions.push(...gridLeft[iu][is]);
-  }
+  for (let iu = 0; iu <= nu; iu++) for (let is = 0; is <= ns; is++) positions.push(...gridLeft[iu][is]);
 
   for (let iu = 0; iu < nu; iu++) {
     for (let is = 0; is < ns; is++) {
@@ -175,11 +167,11 @@ function buildCanopyGeometry(d, isGlassShell = true) {
   const halfW = d.width * 0.5;
   const H = d.height;
   const cabStartZ = d.cabinOffsetZ - d.cabinLength * 0.52;
-  const cabEndZ = d.cabinOffsetZ + d.cabinLength * 0.62;
+  const cabEndZ = d.cabinOffsetZ + d.cabinLength * 0.64;
   const spanZ = cabEndZ - cabStartZ;
 
-  const nu = 20;
-  const nx = 14;
+  const nu = 24;
+  const nx = 18;
   const positions = [];
   const indices = [];
 
@@ -188,27 +180,27 @@ function buildCanopyGeometry(d, isGlassShell = true) {
     const z = cabStartZ + u * spanZ;
 
     let archY;
-    if (u < 0.34) {
-      archY = THREE.MathUtils.lerp(H * 0.56, H, smoothstep(0, 0.34, u));
+    if (u < 0.36) {
+      archY = THREE.MathUtils.lerp(H * 0.55, H, smoothstep(0, 0.36, u));
     } else if (u < 0.62) {
-      const t = (u - 0.34) / 0.28;
+      const t = (u - 0.36) / 0.26;
       archY = H + Math.sin(t * Math.PI) * 0.025;
     } else {
-      archY = THREE.MathUtils.lerp(H, H * 0.63, smoothstep(0.62, 1.0, u));
+      archY = THREE.MathUtils.lerp(H, H * 0.62, smoothstep(0.62, 1.0, u));
     }
 
     const uNorm = (z + L * 0.5) / L;
     const bodyW = evalHalfWidth(clamp(uNorm, 0.1, 0.9), halfW, d);
-    const cabinBaseW = bodyW * (isGlassShell ? 0.77 : 0.68);
-    const roofTaper = 1 - Math.pow(Math.abs(u - 0.45) * 1.45, 2) * 0.22;
+    const cabinBaseW = bodyW * (isGlassShell ? 0.77 : 0.66);
+    const roofTaper = 1 - Math.pow(Math.abs(u - 0.45) * 1.45, 2) * 0.24;
     const topW = cabinBaseW * d.roofWidthRatio * roofTaper;
 
     for (let ix = 0; ix <= nx; ix++) {
       const s = (ix / nx) * 2 - 1;
       const absS = Math.abs(s);
-      const x = s * THREE.MathUtils.lerp(topW, cabinBaseW, Math.pow(absS, 1.6));
+      const x = s * THREE.MathUtils.lerp(topW, cabinBaseW, Math.pow(absS, 1.55));
       const dome = (1 - absS * absS) * 0.045;
-      const sideDrop = Math.pow(absS, 2.2) * (archY - H * 0.54);
+      const sideDrop = Math.pow(absS, 2.2) * (archY - H * 0.53);
       const y = archY + dome - sideDrop;
       positions.push(x, y, z);
     }
@@ -253,18 +245,18 @@ function buildWheelAssembly(radius, width, wheelStyle, isLeft, mats) {
     new THREE.Vector2(rRim, hw * 0.92),
     new THREE.Vector2(rIn, hw * 0.86)
   ];
-  const tireGeo = new THREE.LatheGeometry(lathePts, 28);
+  const tireGeo = new THREE.LatheGeometry(lathePts, 32);
   tireGeo.rotateZ(Math.PI / 2);
   const tireMesh = new THREE.Mesh(tireGeo, mats.tire);
   tireMesh.castShadow = true;
   spinGroup.add(tireMesh);
 
-  const barrelGeo = new THREE.CylinderGeometry(rRim, rRim, width * 0.84, 24, 1, true);
+  const barrelGeo = new THREE.CylinderGeometry(rRim, rRim, width * 0.84, 28, 1, true);
   barrelGeo.rotateZ(Math.PI / 2);
   spinGroup.add(new THREE.Mesh(barrelGeo, mats.darkMetal));
 
   const outerDir = isLeft ? -1 : 1;
-  const lipGeo = new THREE.TorusGeometry(rRim * 0.97, 0.02, 10, 28);
+  const lipGeo = new THREE.TorusGeometry(rRim * 0.97, 0.02, 10, 32);
   lipGeo.rotateY(Math.PI / 2);
   const lipMesh = new THREE.Mesh(lipGeo, mats.rim);
   lipMesh.position.x = outerDir * hw * 0.84;
@@ -272,69 +264,43 @@ function buildWheelAssembly(radius, width, wheelStyle, isLeft, mats) {
 
   const faceX = outerDir * hw * 0.72;
   const hubCap = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.058, 0.068, 0.06, 16).rotateZ(Math.PI / 2),
+    new THREE.CylinderGeometry(0.058, 0.068, 0.06, 18).rotateZ(Math.PI / 2),
     mats.accent
   );
   hubCap.position.x = faceX;
   spinGroup.add(hubCap);
 
-  if (wheelStyle === 'y_split_10') {
-    for (let i = 0; i < 5; i++) {
-      const baseAngle = (i * Math.PI * 2) / 5;
-      [-0.18, 0.18].forEach((offset) => {
-        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.032, rRim * 0.88, 0.026), mats.rim);
-        const a = baseAngle + offset;
-        spoke.position.set(faceX, Math.cos(a) * rRim * 0.48, Math.sin(a) * rRim * 0.48);
-        spoke.rotation.x = a;
-        spinGroup.add(spoke);
-      });
+  // Curved cylindrical/sculpted alloy spokes (zero flat BoxGeometry spokes!)
+  const spokeCount = wheelStyle === 'y_split_10' ? 10 : (wheelStyle === 'centerlock_12' ? 12 : (wheelStyle === 'turbine_aero' ? 10 : (wheelStyle === 'deep_dish_6' ? 6 : 5)));
+  for (let i = 0; i < spokeCount; i++) {
+    let a = (i * Math.PI * 2) / spokeCount;
+    if (wheelStyle === 'y_split_10') {
+      const pair = Math.floor(i / 2);
+      const side = i % 2 === 0 ? -0.15 : 0.15;
+      a = (pair * Math.PI * 2) / 5 + side;
     }
-  } else if (wheelStyle === 'turbine_aero') {
-    for (let i = 0; i < 10; i++) {
-      const a = (i * Math.PI * 2) / 10;
-      const blade = new THREE.Mesh(
-        new THREE.BoxGeometry(0.025, rRim * 0.88, 0.055),
-        i % 2 === 0 ? mats.rim : mats.carbon
-      );
-      blade.position.set(faceX, Math.cos(a) * rRim * 0.48, Math.sin(a) * rRim * 0.48);
-      blade.rotation.x = a + 0.25;
-      blade.rotation.y = 0.22 * outerDir;
-      spinGroup.add(blade);
-    }
-  } else if (wheelStyle === 'centerlock_12') {
-    for (let i = 0; i < 12; i++) {
-      const a = (i * Math.PI * 2) / 12;
-      const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, rRim * 0.9, 6), mats.rim);
-      spoke.position.set(faceX, Math.cos(a) * rRim * 0.48, Math.sin(a) * rRim * 0.48);
-      spoke.rotation.x = a;
-      spinGroup.add(spoke);
-    }
-  } else if (wheelStyle === 'deep_dish_6') {
-    for (let i = 0; i < 6; i++) {
-      const a = (i * Math.PI * 2) / 6;
-      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.04, rRim * 0.88, 0.052), mats.rim);
-      spoke.position.set(faceX - outerDir * 0.04, Math.cos(a) * rRim * 0.48, Math.sin(a) * rRim * 0.48);
-      spoke.rotation.x = a;
-      spinGroup.add(spoke);
-    }
-  } else {
-    for (let i = 0; i < 5; i++) {
-      const a = (i * Math.PI * 2) / 5;
-      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.036, rRim * 0.9, 0.046), mats.rim);
-      spoke.position.set(faceX, Math.cos(a) * rRim * 0.48, Math.sin(a) * rRim * 0.48);
-      spoke.rotation.x = a;
-      spinGroup.add(spoke);
-    }
+    const spoke = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.015, 0.022, rRim * 0.90, 8),
+      wheelStyle === 'turbine_aero' && i % 2 === 1 ? mats.carbon : mats.rim
+    );
+    spoke.position.set(faceX - (wheelStyle === 'deep_dish_6' ? outerDir * 0.04 : 0), Math.cos(a) * rRim * 0.48, Math.sin(a) * rRim * 0.48);
+    spoke.rotation.x = a;
+    if (wheelStyle === 'turbine_aero') spoke.rotation.y = 0.22 * outerDir;
+    spinGroup.add(spoke);
   }
 
   const rotor = new THREE.Mesh(
-    new THREE.CylinderGeometry(rRim * 0.78, rRim * 0.78, 0.025, 24).rotateZ(Math.PI / 2),
+    new THREE.CylinderGeometry(rRim * 0.78, rRim * 0.78, 0.025, 28).rotateZ(Math.PI / 2),
     mats.brakeDisc
   );
   rotor.position.x = outerDir * hw * 0.25;
   spinGroup.add(rotor);
 
-  const caliper = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.15, 0.11), mats.caliper);
+  const caliper = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.075, 0.075, 0.14, 10).rotateX(Math.PI / 2),
+    mats.caliper
+  );
+  caliper.scale.set(0.65, 1.15, 1.0);
   caliper.position.set(outerDir * hw * 0.28, 0.06, 0.13);
   steerPivot.add(caliper);
 
@@ -350,10 +316,12 @@ function buildRearWing(d, mats) {
   const deckY = H * 0.66;
 
   if (d.wingType === 'lip') {
-    const lip = new THREE.Mesh(new THREE.BoxGeometry(W * 0.84, 0.055, 0.13), mats.carbon);
-    lip.position.set(0, deckY + 0.02, halfL - 0.09);
-    lip.rotation.x = -0.25;
-    grp.add(lip);
+    const lipCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-W * 0.42, deckY + 0.01, halfL - 0.12),
+      new THREE.Vector3(0, deckY + 0.04, halfL - 0.07),
+      new THREE.Vector3(W * 0.42, deckY + 0.01, halfL - 0.12)
+    ]);
+    grp.add(new THREE.Mesh(new THREE.TubeGeometry(lipCurve, 16, 0.032, 8, false), mats.carbon));
     return grp;
   }
 
@@ -364,7 +332,7 @@ function buildRearWing(d, mats) {
     duckShape.lineTo(0.18, 0.16);
     duckShape.quadraticCurveTo(0.08, 0.06, 0, 0.04);
     duckShape.closePath();
-    const duckW = W * 0.82;
+    const duckW = W * 0.80;
     const duckGeo = new THREE.ExtrudeGeometry(duckShape, { depth: duckW, bevelEnabled: true, bevelSize: 0.015, bevelThickness: 0.015 });
     duckGeo.rotateY(-Math.PI / 2);
     duckGeo.translate(duckW * 0.5, deckY - 0.02, halfL - 0.24);
@@ -395,7 +363,7 @@ function buildRearWing(d, mats) {
   epShape.lineTo(0.22, 0.11);
   epShape.lineTo(-0.14, 0.09);
   epShape.closePath();
-  const epGeo = new THREE.ExtrudeGeometry(epShape, { depth: 0.025, bevelEnabled: false });
+  const epGeo = new THREE.ExtrudeGeometry(epShape, { depth: 0.025, bevelEnabled: true, bevelSize: 0.005, bevelThickness: 0.005 });
   epGeo.rotateY(Math.PI / 2);
   [-wingW * 0.5, wingW * 0.5 - 0.025].forEach((ex) => {
     const ep = new THREE.Mesh(epGeo, mats.paint);
@@ -404,12 +372,15 @@ function buildRearWing(d, mats) {
     grp.add(ep);
   });
 
-  const pylonH = wingY - deckY + 0.06;
+  // Curved swan-neck pylons via TubeGeometry (no scaling!)
   [-W * 0.21, W * 0.21].forEach((px) => {
-    const py = new THREE.Mesh(new THREE.BoxGeometry(0.035, pylonH, 0.14), mats.carbon);
-    py.position.set(px, deckY + pylonH * 0.5 - 0.02, wingZ + 0.03);
-    py.rotation.x = d.wingType === 'swan_gt' ? -0.22 : 0.12;
-    grp.add(py);
+    const pyCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(px, deckY - 0.02, wingZ + 0.06),
+      new THREE.Vector3(px, wingY + 0.02, wingZ + 0.04),
+      new THREE.Vector3(px, wingY + 0.01, wingZ - 0.02)
+    ]);
+    const pylon = new THREE.Mesh(new THREE.TubeGeometry(pyCurve, 10, 0.022, 8, false), mats.carbon);
+    grp.add(pylon);
   });
 
   return grp;
@@ -422,99 +393,130 @@ function buildCarDetails(d, mats, root) {
   const halfW = W * 0.5;
   const H = d.height;
 
+  // Sculpted Front Splitter + Recessed Front Grille Mesh (never call .scale on world-offset TubeGeometry!)
   const splitterPts = [
-    new THREE.Vector3(-halfW * 0.68, 0.16, -halfL - 0.05),
-    new THREE.Vector3(0, 0.16, -halfL - 0.11),
-    new THREE.Vector3(halfW * 0.68, 0.16, -halfL - 0.05)
+    new THREE.Vector3(-halfW * 0.68, 0.16, -halfL + 0.04),
+    new THREE.Vector3(0, 0.16, -halfL - 0.03),
+    new THREE.Vector3(halfW * 0.68, 0.16, -halfL + 0.04)
   ];
   const splitterLip = new THREE.Mesh(
-    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(splitterPts), 16, 0.045, 8, false),
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(splitterPts), 18, 0.036, 8, false),
     mats.carbon
   );
-  splitterLip.scale.set(1, 0.45, 1.4);
   root.add(splitterLip);
+
+  const grilleCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-halfW * 0.42, 0.25, -halfL + 0.06),
+    new THREE.Vector3(0, 0.25, -halfL + 0.02),
+    new THREE.Vector3(halfW * 0.42, 0.25, -halfL + 0.06)
+  ]);
+  const frontGrille = new THREE.Mesh(new THREE.TubeGeometry(grilleCurve, 14, 0.045, 8, false), mats.grille);
+  root.add(frontGrille);
 
   if (d.hasCanards) {
     [-1, 1].forEach((side) => {
-      const canard = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.025, 0.28), mats.carbon);
-      canard.position.set(side * halfW * 0.78, 0.29, -halfL + 0.34);
-      canard.rotation.z = side * 0.22;
-      canard.rotation.y = side * -0.28;
+      const canCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * halfW * 0.70, 0.25, -halfL + 0.22),
+        new THREE.Vector3(side * halfW * 0.80, 0.29, -halfL + 0.42)
+      ]);
+      const canard = new THREE.Mesh(new THREE.TubeGeometry(canCurve, 8, 0.02, 6, false), mats.carbon);
       root.add(canard);
     });
   }
 
+  // Sculpted Side Skirts flush to body + Sleek Curved Mirrors
   [-1, 1].forEach((side) => {
-    const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.06, L * 0.44), mats.carbon);
-    skirt.position.set(side * (halfW * d.waistPinch - 0.02), 0.17, 0.02);
+    const skirtCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * (halfW * 0.86), 0.16, -halfL * 0.42),
+      new THREE.Vector3(side * (halfW * d.waistPinch * 0.86), 0.16, 0),
+      new THREE.Vector3(side * (halfW * 0.90), 0.16, halfL * 0.42)
+    ]);
+    const skirt = new THREE.Mesh(new THREE.TubeGeometry(skirtCurve, 14, 0.034, 8, false), mats.carbon);
     root.add(skirt);
 
-    const stalk = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.028, 0.05), mats.carbon);
-    stalk.position.set(side * (halfW * 0.78), H * 0.63, d.cabinOffsetZ - d.cabinLength * 0.24);
-    stalk.rotation.z = side * 0.25;
-    const housing = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), mats.paint);
+    const stalkCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * (halfW * 0.72), H * 0.58, d.cabinOffsetZ - d.cabinLength * 0.24),
+      new THREE.Vector3(side * (halfW * 0.87), H * 0.65, d.cabinOffsetZ - d.cabinLength * 0.22)
+    ]);
+    const stalk = new THREE.Mesh(new THREE.TubeGeometry(stalkCurve, 6, 0.018, 6, false), mats.carbon);
+    const housing = new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 12), mats.paint);
     housing.name = 'PaintMesh_Mirror';
-    housing.scale.set(1.2, 0.68, 1.45);
-    housing.position.set(side * (halfW * 0.87), H * 0.66, d.cabinOffsetZ - d.cabinLength * 0.22);
+    housing.scale.set(1.2, 0.65, 1.5);
+    housing.position.set(side * (halfW * 0.88), H * 0.66, d.cabinOffsetZ - d.cabinLength * 0.21);
     root.add(stalk, housing);
   });
 
-  const diffBase = new THREE.Mesh(new THREE.BoxGeometry(W * 0.76, 0.15, 0.30), mats.carbon);
-  diffBase.position.set(0, 0.22, halfL - 0.06);
-  diffBase.rotation.x = 0.18;
-  root.add(diffBase);
-  for (let i = -2; i <= 2; i++) {
-    const strake = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.16, 0.34), mats.carbon);
-    strake.position.set(i * (W * 0.14), 0.21, halfL - 0.03);
-    root.add(strake);
-  }
+  // Flush Rear Diffuser & Strakes tucked neatly under rear tail
+  const diffCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-W * 0.34, 0.21, halfL - 0.14),
+    new THREE.Vector3(0, 0.22, halfL - 0.10),
+    new THREE.Vector3(W * 0.34, 0.21, halfL - 0.14)
+  ]);
+  const diffMesh = new THREE.Mesh(new THREE.TubeGeometry(diffCurve, 16, 0.065, 8, false), mats.carbon);
+  root.add(diffMesh);
 
-  const rearGrille = new THREE.Mesh(new THREE.BoxGeometry(W * 0.74, 0.22, 0.06), mats.grille);
-  rearGrille.position.set(0, H * 0.45, halfL - 0.02);
-  root.add(rearGrille);
+  for (let i = -2; i <= 2; i++) {
+    const finShape = new THREE.Shape();
+    finShape.moveTo(0, 0);
+    finShape.lineTo(0.22, 0.03);
+    finShape.lineTo(0.20, -0.07);
+    finShape.lineTo(0, -0.05);
+    finShape.closePath();
+    const finGeo = new THREE.ExtrudeGeometry(finShape, { depth: 0.02, bevelEnabled: false });
+    finGeo.rotateY(Math.PI / 2);
+    const fin = new THREE.Mesh(finGeo, mats.carbon);
+    fin.position.set(i * (W * 0.13), 0.21, halfL - 0.24);
+    root.add(fin);
+  }
 
   if (d.hasButtress) {
     [-1, 1].forEach((side) => {
       const bCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(side * halfW * 0.44, H * 0.94, d.cabinOffsetZ + d.cabinLength * 0.16),
-        new THREE.Vector3(side * halfW * 0.56, H * 0.80, d.cabinOffsetZ + d.cabinLength * 0.42),
-        new THREE.Vector3(side * halfW * 0.64, H * 0.66, halfL - 0.45)
+        new THREE.Vector3(side * halfW * 0.44, H * 0.92, d.cabinOffsetZ + d.cabinLength * 0.16),
+        new THREE.Vector3(side * halfW * 0.56, H * 0.78, d.cabinOffsetZ + d.cabinLength * 0.42),
+        new THREE.Vector3(side * halfW * 0.62, H * 0.66, halfL - 0.42)
       ]);
-      const buttress = new THREE.Mesh(new THREE.TubeGeometry(bCurve, 12, 0.05, 8, false), mats.paint);
+      const buttress = new THREE.Mesh(new THREE.TubeGeometry(bCurve, 12, 0.045, 8, false), mats.paint);
       buttress.name = 'PaintMesh_Buttress';
-      buttress.scale.set(0.7, 1.1, 1.0);
       root.add(buttress);
     });
   }
   if (d.hasRoofScoop) {
-    const scoop = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 0.52, 8).rotateX(Math.PI / 2), mats.carbon);
+    const scoop = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 0.52, 10).rotateX(Math.PI / 2), mats.carbon);
     scoop.scale.set(1.25, 0.65, 1.0);
     scoop.position.set(0, H + 0.03, d.cabinOffsetZ + 0.15);
     root.add(scoop);
   }
   if (d.hasSharkFin) {
-    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.18, 0.68), mats.carbon);
-    fin.position.set(0, H * 0.85, d.cabinOffsetZ + d.cabinLength * 0.48);
-    fin.rotation.x = -0.35;
+    const finS = new THREE.Shape();
+    finS.moveTo(0, 0);
+    finS.lineTo(0.65, -0.15);
+    finS.lineTo(0.60, -0.02);
+    finS.lineTo(0.05, 0.18);
+    finS.closePath();
+    const finG = new THREE.ExtrudeGeometry(finS, { depth: 0.022, bevelEnabled: false });
+    finG.rotateY(Math.PI / 2);
+    const fin = new THREE.Mesh(finG, mats.carbon);
+    fin.position.set(-0.011, H * 0.86, d.cabinOffsetZ + d.cabinLength * 0.28);
     root.add(fin);
   }
 
+  // Sculpted LED Headlights
   const hlZ = -halfL + 0.28;
   const hlX = halfW * 0.64;
   const hlY = 0.44;
-
   if (d.headlightStyle === 'cyber_bar') {
     const barCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(-hlX * 1.08, hlY, hlZ + 0.12),
       new THREE.Vector3(0, hlY - 0.03, -halfL + 0.04),
       new THREE.Vector3(hlX * 1.08, hlY, hlZ + 0.12)
     ]);
-    const bar = new THREE.Mesh(new THREE.TubeGeometry(barCurve, 20, 0.025, 8, false), mats.headlight);
+    const bar = new THREE.Mesh(new THREE.TubeGeometry(barCurve, 22, 0.025, 8, false), mats.headlight);
     bar.name = 'Headlight_Bar';
     root.add(bar);
   } else {
     [-1, 1].forEach((side, idx) => {
-      const pod = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), mats.grille);
+      const pod = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 10), mats.grille);
       pod.scale.set(1.5, 0.45, 2.2);
       pod.position.set(side * hlX, hlY, hlZ);
       pod.rotation.y = side * -0.25;
@@ -525,26 +527,28 @@ function buildCarDetails(d, mats, root) {
         new THREE.Vector3(side * hlX, hlY + 0.01, hlZ),
         new THREE.Vector3(side * (hlX + 0.12), hlY + 0.06, hlZ + 0.14)
       ];
-      const drl = new THREE.Mesh(
-        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(drlPts), 10, 0.022, 6, false),
-        mats.headlight
-      );
+      const drl = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(drlPts), 12, 0.022, 8, false), mats.headlight);
       drl.name = `Headlight_${idx}`;
       root.add(drl);
     });
   }
 
-  const tlZ = halfL - 0.01;
+  // Sculpted Curved Taillights
+  const tlZ = halfL - 0.02;
   const tlY = H * 0.56;
   if (d.taillightStyle === 'full_bar') {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(W * 0.78, 0.04, 0.05), mats.taillight);
-    bar.position.set(0, tlY, tlZ);
+    const barCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-W * 0.38, tlY, tlZ - 0.04),
+      new THREE.Vector3(0, tlY + 0.01, tlZ + 0.02),
+      new THREE.Vector3(W * 0.38, tlY, tlZ - 0.04)
+    ]);
+    const bar = new THREE.Mesh(new THREE.TubeGeometry(barCurve, 18, 0.022, 8, false), mats.taillight);
     bar.name = 'Taillight_Bar';
     root.add(bar);
   } else if (d.taillightStyle === 'twin_ring') {
     [-1, 1].forEach((side) => {
       [0.24, 0.36].forEach((rx, rIdx) => {
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.016, 8, 18), mats.taillight);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.016, 8, 20), mats.taillight);
         ring.position.set(side * halfW * rx * 2, tlY, tlZ);
         ring.name = `Taillight_${side}_${rIdx}`;
         root.add(ring);
@@ -552,9 +556,11 @@ function buildCarDetails(d, mats, root) {
     });
   } else {
     [-1, 1].forEach((side, idx) => {
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(W * 0.25, 0.045, 0.05), mats.taillight);
-      blade.position.set(side * W * 0.28, tlY, tlZ);
-      blade.rotation.z = side * 0.12;
+      const tlCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * W * 0.16, tlY, tlZ),
+        new THREE.Vector3(side * W * 0.38, tlY + 0.04, tlZ - 0.06)
+      ]);
+      const blade = new THREE.Mesh(new THREE.TubeGeometry(tlCurve, 8, 0.024, 8, false), mats.taillight);
       blade.name = `Taillight_${idx}`;
       root.add(blade);
     });
@@ -572,10 +578,7 @@ function buildCarDetails(d, mats, root) {
     tipGroup.name = `ExhaustTip_${idx}`;
     tipGroup.position.set(ex, ey, ez);
 
-    const pipe = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.055, 0.058, 0.14, 14, 1, true).rotateX(Math.PI / 2),
-      mats.chrome
-    );
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.058, 0.14, 16, 1, true).rotateX(Math.PI / 2), mats.chrome);
     const bore = new THREE.Mesh(new THREE.CircleGeometry(0.048, 12), mats.grille);
     bore.position.z = 0.02;
     tipGroup.add(pipe, bore);
@@ -612,8 +615,8 @@ function buildCarGLBScene(carSpec) {
     caliper: new THREE.MeshStandardMaterial({ name: 'CaliperMat', color: new THREE.Color(carSpec.paintHex), metalness: 0.55, roughness: 0.28 }),
     chrome: new THREE.MeshStandardMaterial({ name: 'ChromeMat', color: 0xf1f5f9, metalness: 0.96, roughness: 0.10 }),
     accent: new THREE.MeshStandardMaterial({ name: 'AccentMat', color: new THREE.Color(carSpec.accentHex || '#111827'), metalness: 0.6, roughness: 0.28 }),
-    headlight: new THREE.MeshStandardMaterial({ name: 'HeadlightMat', color: 0xffffff, emissive: 0xe0f2fe, emissiveIntensity: 3.2, roughness: 0.1 }),
-    taillight: new THREE.MeshStandardMaterial({ name: 'TaillightMat', color: 0xff1a33, emissive: 0xff0022, emissiveIntensity: 2.6, roughness: 0.15 })
+    headlight: new THREE.MeshStandardMaterial({ name: 'HeadlightMat', color: 0xffffff, emissive: 0xe0f2fe, emissiveIntensity: 3.4, roughness: 0.1 }),
+    taillight: new THREE.MeshStandardMaterial({ name: 'TaillightMat', color: 0xff1a33, emissive: 0xff0022, emissiveIntensity: 2.8, roughness: 0.15 })
   };
 
   const bodyMesh = new THREE.Mesh(buildSculptedBodyGeometry(d), mats.paint);
@@ -628,7 +631,7 @@ function buildCarGLBScene(carSpec) {
   const frontZ = -halfL + 0.215 * d.length;
   const rearZ = -halfL + 0.785 * d.length;
 
-  const linerGeo = new THREE.CylinderGeometry(wr + 0.08, wr + 0.08, 0.36, 18, 1, false, 0, Math.PI);
+  const linerGeo = new THREE.CylinderGeometry(wr + 0.08, wr + 0.08, 0.36, 20, 1, false, 0, Math.PI);
   linerGeo.rotateZ(Math.PI / 2);
   [[-halfW * 0.78, frontZ], [halfW * 0.78, frontZ], [-halfW * 0.80, rearZ], [halfW * 0.80, rearZ]].forEach(([lx, lz]) => {
     const liner = new THREE.Mesh(linerGeo, mats.grille);
@@ -641,7 +644,7 @@ function buildCarGLBScene(carSpec) {
   chassis.add(glassCanopy);
 
   const roofCap = new THREE.Mesh(buildCanopyGeometry(d, false), mats.carbon);
-  roofCap.scale.set(0.76, 1.01, 0.38);
+  roofCap.scale.set(0.74, 1.01, 0.36);
   roofCap.position.set(0, 0.01, d.cabinOffsetZ * 0.25);
   roofCap.name = 'RoofPanel';
   chassis.add(roofCap);
@@ -649,7 +652,7 @@ function buildCarGLBScene(carSpec) {
   chassis.add(buildRearWing(d, mats));
   buildCarDetails(d, mats, chassis);
 
-  const wheelWidth = 0.28;
+  const wheelWidth = 0.29;
   const wheelX = halfW - 0.15;
   [
     { name: 'FL', x: -wheelX, z: frontZ, left: true },
@@ -685,6 +688,7 @@ function exportToGLB(obj, outPath) {
 
 async function main() {
   for (const car of CARS) {
+    if (car.isConceptBase) continue; // Uses external artist-modeled Khronos CarConcept.glb
     const scene = buildCarGLBScene(car);
     const outPath = path.resolve('public/models/cars', `${car.id}.glb`);
     const bytes = await exportToGLB(scene, outPath);

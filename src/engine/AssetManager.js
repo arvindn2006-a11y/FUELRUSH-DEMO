@@ -6,10 +6,8 @@ export const TRAFFIC_MODELS = [
   './models/traffic/traffic_suv.glb'
 ];
 
-/**
- * Centralized GLB/GLTF Asset Manager with caching, deduplicated in-flight requests,
- * real byte/item progress tracking, and explicit error reporting (never substitutes placeholders).
- */
+export const HERO_CONCEPT_URL = './models/external/CarConcept.glb';
+
 class AssetManager {
   constructor() {
     this.loader = new GLTFLoader();
@@ -29,7 +27,7 @@ class AssetManager {
     return asset;
   }
 
-  loadGLB(url) {
+  loadGLB(url, onByteProgress) {
     if (this.cache.has(url)) {
       return Promise.resolve(this.cache.get(url));
     }
@@ -50,7 +48,11 @@ class AssetManager {
           this.inFlight.delete(url);
           resolve(gltf);
         },
-        undefined,
+        (evt) => {
+          if (evt.lengthComputable && evt.total > 0) {
+            onByteProgress?.(evt.loaded / evt.total);
+          }
+        },
         (err) => {
           this.inFlight.delete(url);
           reject(new Error(`Failed to load 3D model "${url}": ${err?.message || 'Network/Parse error'}`));
@@ -63,55 +65,58 @@ class AssetManager {
   }
 
   /**
-   * Preloads essential startup GLBs (intro flagship car, active player car, traffic models)
-   * with real progress callbacks.
+   * 1. Loads Hero CarConcept.glb FIRST (with live byte progress!) so the 3D loading garage
+   *    displays a real sculpted supercar immediately.
+   * 2. Loads active player car + traffic GLBs.
    */
-  async preloadEssential(selectedCarId, onProgress) {
+  async preloadEssential(selectedCarId, onProgress, onHeroReady) {
     const selectedCar = CARS.find(c => c.id === selectedCarId) || CARS[0];
-    const introCar = CARS[CARS.length - 1]; // Arvind Omega Zero for intro cinematic
 
-    const urls = Array.from(new Set([
-      introCar.modelUrl,
+    onProgress?.({ pct: 4, currentLabel: 'Loading Flagship Concept Supercar GLB...' });
+    await this.loadGLB(HERO_CONCEPT_URL, (ratio) => {
+      onProgress?.({
+        pct: Math.round(4 + ratio * 46),
+        currentLabel: `Streaming Concept Supercar (${Math.round(ratio * 100)}%)...`
+      });
+    });
+    onHeroReady?.();
+
+    const remainingUrls = Array.from(new Set([
       selectedCar.modelUrl,
       ...TRAFFIC_MODELS
-    ]));
+    ])).filter(u => !this.cache.has(u));
 
-    let completed = 0;
-    for (const url of urls) {
+    if (remainingUrls.length === 0) {
+      onProgress?.({ pct: 100, currentLabel: 'All essential 3D assets ready!' });
+      return;
+    }
+
+    let idx = 0;
+    for (const url of remainingUrls) {
       const fileName = url.split('/').pop();
       onProgress?.({
-        completed,
-        total: urls.length,
-        pct: Math.round((completed / urls.length) * 100),
-        currentLabel: `Loading 3D GLB model: ${fileName}`
+        pct: Math.round(50 + (idx / remainingUrls.length) * 48),
+        currentLabel: `Loading 3D Asset: ${fileName}...`
       });
       await this.loadGLB(url);
-      completed += 1;
+      idx += 1;
       onProgress?.({
-        completed,
-        total: urls.length,
-        pct: Math.round((completed / urls.length) * 100),
+        pct: Math.round(50 + (idx / remainingUrls.length) * 50),
         currentLabel: `Loaded ${fileName}`
       });
     }
   }
 
-  /**
-   * Progressively preloads remaining garage cars in background without blocking UI.
-   */
   preloadRemainingGarageCars() {
     const remaining = CARS.map(c => c.modelUrl).filter(u => !this.cache.has(u));
     let idx = 0;
     const step = () => {
       if (idx >= remaining.length) return;
       const url = remaining[idx++];
-      this.loadGLB(url).catch(() => {}).finally(() => {
-        setTimeout(step, 120);
-      });
+      this.loadGLB(url).catch(() => { }).finally(() => setTimeout(step, 140));
     };
-    setTimeout(step, 400);
+    setTimeout(step, 350);
   }
 }
 
 export const assetManager = new AssetManager();
-

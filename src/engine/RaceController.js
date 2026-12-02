@@ -65,7 +65,7 @@ export class RaceController {
     this.scene.environment = this.envRT.texture;
     pmrem.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.2, this.quality.drawDistance + 240);
+    this.camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.2, 1600);
     this.postFx = new PostEffects(this.renderer, this.scene, this.camera, this.quality, 0.52);
 
     this.hemiLight = new THREE.HemisphereLight(
@@ -325,7 +325,8 @@ export class RaceController {
     this.playerCar.chassisGroup.rotation.z = this.physics.chassisRoll;
 
     for (const piv of this.playerCar.frontWheelPivots) {
-      piv.rotation.y = -this.physics.steerAngle;
+      if (piv.userData.isZSteer) piv.rotation.z = -this.physics.steerAngle;
+      else piv.rotation.y = -this.physics.steerAngle;
     }
     for (const w of this.playerCar.wheels) {
       w.rotation.x -= (this.physics.speed * dt) / 0.35;
