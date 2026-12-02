@@ -6,8 +6,6 @@ export const TRAFFIC_MODELS = [
   './models/traffic/traffic_suv.glb'
 ];
 
-export const HERO_CONCEPT_URL = './models/external/CarConcept.glb';
-
 class AssetManager {
   constructor() {
     this.loader = new GLTFLoader();
@@ -65,26 +63,23 @@ class AssetManager {
   }
 
   /**
-   * 1. Loads Hero CarConcept.glb FIRST (with live byte progress!) so the 3D loading garage
-   *    displays a real sculpted supercar immediately.
-   * 2. Loads active player car + traffic GLBs.
+   * 1. Loads the Wedge Supercar GLB FIRST (with live byte progress!) so the 3D loading garage
+   *    displays the real imported supercar immediately.
+   * 2. Loads traffic GLBs.
    */
   async preloadEssential(selectedCarId, onProgress, onHeroReady) {
     const selectedCar = CARS.find(c => c.id === selectedCarId) || CARS[0];
 
-    onProgress?.({ pct: 4, currentLabel: 'Loading Flagship Concept Supercar GLB...' });
-    await this.loadGLB(HERO_CONCEPT_URL, (ratio) => {
+    onProgress?.({ pct: 4, currentLabel: `Loading ${selectedCar.name} GLB...` });
+    await this.loadGLB(selectedCar.modelUrl, (ratio) => {
       onProgress?.({
-        pct: Math.round(4 + ratio * 46),
-        currentLabel: `Streaming Concept Supercar (${Math.round(ratio * 100)}%)...`
+        pct: Math.round(4 + ratio * 56),
+        currentLabel: `Streaming ${selectedCar.name} (${Math.round(ratio * 100)}%)...`
       });
     });
     onHeroReady?.();
 
-    const remainingUrls = Array.from(new Set([
-      selectedCar.modelUrl,
-      ...TRAFFIC_MODELS
-    ])).filter(u => !this.cache.has(u));
+    const remainingUrls = TRAFFIC_MODELS.filter(u => !this.cache.has(u));
 
     if (remainingUrls.length === 0) {
       onProgress?.({ pct: 100, currentLabel: 'All essential 3D assets ready!' });

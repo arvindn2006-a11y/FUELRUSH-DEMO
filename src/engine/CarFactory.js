@@ -2,79 +2,6 @@ import * as THREE from 'three';
 import { NITRO_PRESETS } from '../config/cars.js';
 import { assetManager } from './AssetManager.js';
 
-/**
- * Adds distinct carbon aero body-kit attachments (GT wings, front splitters,
- * canards, roof scoops) onto CarConcept.glb variants so each variant has a unique silhouette.
- */
-function attachConceptAeroKit(bodyRoot, aeroKit, paintMat, exhaustTips) {
-  const carbonMat = new THREE.MeshStandardMaterial({ color: 0x11141b, metalness: 0.45, roughness: 0.34 });
-  const titaniumMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.92, roughness: 0.22 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x05070a, metalness: 0.2, roughness: 0.85 });
-
-  // Note: inside BodyUnderside local space, -Y is FRONT, +Y is REAR, +Z is UP!
-  if (aeroKit === 'gt3_swan' || aeroKit === 'hyper_split' || aeroKit === 'omega_lm') {
-    const splitCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.86, -2.30, 0.13),
-      new THREE.Vector3(0, -2.47, 0.13),
-      new THREE.Vector3(0.86, -2.30, 0.13)
-    ]);
-    const splitter = new THREE.Mesh(new THREE.TubeGeometry(splitCurve, 18, 0.038, 8, false), carbonMat);
-    splitter.scale.set(1, 1.35, 0.38);
-    bodyRoot.add(splitter);
-  }
-
-  // Sleek low-profile carbon GT Wing hugging the rear deck cleanly
-  if (aeroKit === 'gt3_swan' || aeroKit === 'hyper_split' || aeroKit === 'omega_lm') {
-    const wingW = aeroKit === 'omega_lm' ? 1.84 : (aeroKit === 'gt3_swan' ? 1.78 : 1.64);
-    const wingY = 1.76;
-    const wingZ = aeroKit === 'hyper_split' ? 1.09 : 1.13;
-
-    // Wing main airfoil deck (width X = wingW, depth Y = 0.22, thickness Z = 0.036)
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(wingW, 0.22, 0.036), carbonMat);
-    blade.position.set(0, wingY, wingZ);
-    blade.rotation.x = 0.10;
-    bodyRoot.add(blade);
-
-    // Properly aligned side endplates
-    const epGeo = new THREE.BoxGeometry(0.026, 0.26, 0.14);
-    [-wingW * 0.5, wingW * 0.5].forEach((ex) => {
-      const ep = new THREE.Mesh(epGeo, paintMat || carbonMat);
-      ep.position.set(ex, wingY, wingZ - 0.02);
-      bodyRoot.add(ep);
-    });
-
-    // Twin swept pylons anchored cleanly into the rear deck
-    [-0.38, 0.38].forEach((px) => {
-      const pyCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(px, 1.56, 0.94),
-        new THREE.Vector3(px, 1.66, 1.03),
-        new THREE.Vector3(px, wingY - 0.02, wingZ)
-      ]);
-      const pylon = new THREE.Mesh(new THREE.TubeGeometry(pyCurve, 10, 0.022, 8, false), carbonMat);
-      bodyRoot.add(pylon);
-    });
-  }
-
-  // Recessed Titanium Exhaust Tips cleanly tucked inside rear diffuser
-  const tipCoords = (aeroKit === 'omega_lm' || aeroKit === 'hyper_split')
-    ? [[-0.46, 1.93, 0.22], [-0.34, 1.93, 0.22], [0.34, 1.93, 0.22], [0.46, 1.93, 0.22]]
-    : [[-0.44, 1.93, 0.22], [0.44, 1.93, 0.22]];
-
-  tipCoords.forEach(([ex, ey, ez], idx) => {
-    const tip = new THREE.Group();
-    tip.name = `ExhaustTip_${idx}`;
-    tip.position.set(ex, ey, ez);
-    tip.rotation.x = -Math.PI / 2;
-
-    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.048, 0.10, 16, 1, true).rotateX(Math.PI / 2), titaniumMat);
-    const bore = new THREE.Mesh(new THREE.CircleGeometry(0.04, 12), darkMat);
-    bore.position.z = 0.01;
-    tip.add(pipe, bore);
-    bodyRoot.add(tip);
-    exhaustTips.push(tip);
-  });
-}
-
 export class CarFactory {
   static createFromGLB(carConfig, options = {}) {
     const {
@@ -102,11 +29,10 @@ export class CarFactory {
     const exhaustTips = [];
     let primaryPaintMat = null;
 
-    if (carConfig.isConceptBase) {
-      // Align CarConcept.glb so its nose points toward -Z (forward) and rear faces +Z (chase camera)
+    if (carConfig.isWedgeSupercar || carConfig.modelUrl?.includes('wedge_supercar')) {
+      // Align wedge_supercar.glb (+Z nose) so its nose points toward -Z (forward)
       cloned.rotation.y = Math.PI;
 
-      // Wire Khronos CarConcept.glb materials & wheel hierarchy
       cloned.traverse((obj) => {
         if (obj.isMesh) {
           obj.castShadow = !forTraffic;
@@ -114,9 +40,9 @@ export class CarFactory {
           if (obj.material) {
             obj.material = obj.material.clone();
             const mn = obj.material.name || '';
-            if (mn === 'Paint 1 Carmine' || mn === 'Paint 2 Carmine') {
-              obj.material.metalness = 0.82;
-              obj.material.roughness = 0.14;
+            if (mn === 'Paint_Silver') {
+              obj.material.metalness = 0.80;
+              obj.material.roughness = 0.15;
               obj.material.envMapIntensity = 1.45;
               if ('clearcoat' in obj.material) {
                 obj.material.clearcoat = 1.0;
@@ -124,58 +50,59 @@ export class CarFactory {
               }
               paintMaterials.push(obj.material);
               if (!primaryPaintMat) primaryPaintMat = obj.material;
-            } else if (mn === 'Glass') {
-              obj.material.metalness = 0.2;
+            } else if (mn === 'Glass' || mn === 'Lens' || mn === 'Lens_Red') {
               obj.material.roughness = 0.04;
               obj.material.envMapIntensity = 1.6;
-            } else if (mn === 'Disc') {
-              obj.material.metalness = 0.92;
-              obj.material.roughness = 0.24;
-            } else if (mn === 'Rim1' || mn === 'Rim2' || mn === 'Chrome') {
-              obj.material.metalness = 0.94;
-              obj.material.roughness = 0.14;
-            } else if (mn === 'Tire' || mn === 'Tireside' || mn === 'Tiretread') {
-              obj.material.metalness = 0.05;
-              obj.material.roughness = 0.85;
-            } else if (mn === 'Brake') {
+            } else if (mn === 'Disc' || mn === 'Chrome' || mn === 'Alu' || mn === 'Alloy_Dark' || mn === 'Alloy_Black') {
+              obj.material.envMapIntensity = 1.35;
+            } else if (mn === 'Caliper_Red') {
               obj.material.metalness = 0.6;
               obj.material.roughness = 0.25;
               caliperMaterials.push(obj.material);
-            } else if (mn === 'Headlight') {
+            } else if (mn === 'LED') {
               obj.material.emissive = new THREE.Color(0xe0f2fe);
-              obj.material.emissiveIntensity = 4.5;
+              obj.material.emissiveIntensity = 4.4;
               headlightMaterials.push(obj.material);
-            } else if (mn === 'Brakelight') {
+            } else if (mn === 'LED_Red') {
               obj.material.color = new THREE.Color(0xff1122);
               obj.material.emissive = new THREE.Color(0xff0022);
-              obj.material.emissiveIntensity = 3.8;
+              obj.material.emissiveIntensity = 2.2;
               taillightMaterials.push(obj.material);
             }
           }
         }
       });
 
-      // Straighten front wheels & wire spin + steer pivots cleanly
-      const bodyUnderside = cloned.getObjectByName('BodyUnderside') || cloned;
-      ['WheelFrontL', 'WheelFrontR', 'WheelRearL', 'WheelRearR'].forEach((wName) => {
+      // Wrap each wheel in steerPivot -> spinGroup so Wheel_FR/RR (rotated 180 deg Y) spin & steer identically
+      ['Wheel_FL', 'Wheel_FR', 'Wheel_RL', 'Wheel_RR'].forEach((wName) => {
         const wNode = cloned.getObjectByName(wName);
-        if (!wNode) return;
-        // Reset baked showroom steer/spin angle
-        wNode.rotation.set(0, 0, 0);
+        if (!wNode || !wNode.parent) return;
+        const parent = wNode.parent;
+        const steerPivot = new THREE.Group();
+        steerPivot.name = `Steer_${wName}`;
+        steerPivot.position.copy(wNode.position);
 
         const spinGroup = new THREE.Group();
-        const toMove = wNode.children.filter(ch => !ch.name.includes('BrakePad'));
-        toMove.forEach(ch => spinGroup.add(ch));
-        wNode.add(spinGroup);
+        spinGroup.name = `Spin_${wName}`;
+        wNode.position.set(0, 0, 0);
+
+        parent.add(steerPivot);
+        steerPivot.add(spinGroup);
+        spinGroup.add(wNode);
         wheels.push(spinGroup);
 
-        if (wName.startsWith('WheelFront')) {
-          wNode.userData.isZSteer = true;
-          frontWheelPivots.push(wNode);
+        if (wName === 'Wheel_FL' || wName === 'Wheel_FR') {
+          frontWheelPivots.push(steerPivot);
         }
       });
 
-      attachConceptAeroKit(bodyUnderside, carConfig.aeroKit, primaryPaintMat, exhaustTips);
+      // Rear twin-center exhaust anchor points in chassisGroup space (+Z is rear)
+      [-0.11, 0.11].forEach((ex) => {
+        const tip = new THREE.Object3D();
+        tip.position.set(ex, 0.28, 2.22);
+        chassisGroup.add(tip);
+        exhaustTips.push(tip);
+      });
     } else {
       // Custom C2-smooth GLB model
       cloned.traverse((obj) => {

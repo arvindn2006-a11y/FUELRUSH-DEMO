@@ -5,8 +5,8 @@ const INTRO_SESSION_KEY = 'fuel_rush_intro_seen_session';
 
 const DEFAULT_SAVE = {
   credits: 500,
-  selectedCarId: 'apex_spectre',
-  unlockedCars: ['apex_spectre'],
+  selectedCarId: 'wedge_supercar',
+  unlockedCars: ['wedge_supercar'],
   carCustomizations: {}, // { [carId]: { paintHex, nitroPresetIndex } }
   unlockedLevel: 1,
   levelRecords: {}, // { [levelId]: { stars, bestScore, bestTime, bestFuelCollected } }
@@ -51,9 +51,17 @@ class StorageManager {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return structuredClone(DEFAULT_SAVE);
       const parsed = JSON.parse(raw);
+      const validIds = new Set(CARS.map(c => c.id));
+      const unlockedCars = Array.isArray(parsed.unlockedCars)
+        ? parsed.unlockedCars.filter(id => validIds.has(id))
+        : [];
+      if (!unlockedCars.includes(CARS[0].id)) unlockedCars.unshift(CARS[0].id);
+      const selectedCarId = validIds.has(parsed.selectedCarId) ? parsed.selectedCarId : CARS[0].id;
       return {
         ...structuredClone(DEFAULT_SAVE),
         ...parsed,
+        selectedCarId,
+        unlockedCars,
         stats: { ...DEFAULT_SAVE.stats, ...(parsed.stats || {}) },
         settings: { ...DEFAULT_SAVE.settings, ...(parsed.settings || {}) }
       };

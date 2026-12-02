@@ -124,7 +124,7 @@ class GameApp {
         storage.data.selectedCarId,
         ({ pct, currentLabel }) => setProgress(22 + pct * 0.78, currentLabel),
         () => {
-          // The instant CarConcept.glb finishes loading, drop the actual 3D supercar onto the loading turntable!
+          // The instant wedge_supercar.glb finishes loading, drop the actual 3D supercar onto the loading turntable!
           this.showroom?.showCar(heroCar).catch(() => {});
         }
       );
